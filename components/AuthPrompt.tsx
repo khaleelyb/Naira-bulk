@@ -16,13 +16,9 @@ const pageInfo = {
         title: "Access Your Messages",
         message: "Log in to read and send messages to buyers and sellers on the platform."
     },
-  cart: {
-  title: 'View Your Cart',
-  message: 'Log in to access your cart and complete your purchase.'
-},  
   profile: {
         title: "View Your Profile",
-        message: "Log in to manage your ads, edit your profile, and view your account details."
+        message: "Log in to manage your listings, edit your profile, and view your account details."
     },
     'edit-profile': {
         title: "Edit Your Profile",
@@ -44,7 +40,7 @@ export const AuthPrompt: React.FC<AuthPromptProps> = ({ page, onLoginClick }) =>
                 <p className="text-gray-600 dark:text-gray-400 mb-6">{info.message}</p>
                 <button
                     onClick={onLoginClick}
-                    className="bg-green-600 text-white font-semibold px-8 py-3 rounded-full hover:bg-green-700 transition-transform duration-200 ease-in-out hover:scale-105"
+                    className="bg-indigo-600 text-white font-semibold px-8 py-3 rounded-full hover:bg-indigo-700 transition-transform duration-200 ease-in-out hover:scale-105"
                 >
                     Login / Register
                 </button>

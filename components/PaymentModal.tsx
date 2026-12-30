@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Product, User } from '../types';
 import { initiatePayment, verifyPayment } from '../services/paymentService';
 import { Icon } from './Icon';
+import { NIGERIA_STATES } from '../constants';
+import { isTelegramMiniApp, openExternalLink, getTelegramMiniAppUrl } from '../services/telegram';
 
 const PAYSTACK_PUBLIC_KEY = import.meta.env.VITE_PAYSTACK_PUBLIC_KEY ?? '';
 
@@ -20,12 +22,10 @@ interface PaymentModalProps {
   currentUser: User;
   onPaymentSuccess: (reference: string) => void;
   onSaveBuyerDetails?: (email: string, address: string, phone: string, name: string) => void;
+  onViewOrders?: () => void;
 }
 
 type Step = 'form' | 'processing' | 'success' | 'failed';
-
-// ── Delivery states currently supported ─────────────────────────────────────
-const DELIVERY_STATES = ['Lagos', 'Abuja (FCT)', 'Kano', 'Kaduna'];
 
 // Load Paystack script once globally
 const loadPaystackScript = (): Promise<void> => {
@@ -45,7 +45,7 @@ const loadPaystackScript = (): Promise<void> => {
 };
 
 export const PaymentModal: React.FC<PaymentModalProps> = ({
-  isOpen, onClose, product, currentUser, onPaymentSuccess, onSaveBuyerDetails,
+  isOpen, onClose, product, currentUser, onPaymentSuccess, onSaveBuyerDetails, onViewOrders,
 }) => {
   const [step, setStep] = useState<Step>('form');
   const [name, setName]       = useState(currentUser.name ?? '');
@@ -63,7 +63,6 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   useEffect(() => { onSaveRef.current    = onSaveBuyerDetails; }, [onSaveBuyerDetails]);
 
   useEffect(() => {
-    // Pre-load Paystack script when modal mounts
     loadPaystackScript();
   }, []);
 
@@ -77,6 +76,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         setAddress(currentUser.address ?? '');
         setName(currentUser.name ?? '');
         setPhone(currentUser.phone ?? '');
+        setSuccessRef('');
       }, 300);
     }
   }, [isOpen, currentUser]);
@@ -113,7 +113,34 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       return;
     }
 
-    // Wait for script to be ready
+    const capturedEmail = email.trim();
+    const capturedName = name.trim();
+    const capturedPhone = phone.trim();
+    const capturedAddress = fullAddress;
+
+    // Telegram Mini Apps: never mount Paystack Inline inside the WebView.
+    // Open the Paystack-hosted page externally, then use the callback/realtime
+    // order updates to bring the buyer back to NairaBulk.
+    if (isTelegramMiniApp()) {
+      const authorizationUrl = result.authorizationUrl ?? result.authorization_url;
+      if (!authorizationUrl) {
+        setErrorMsg('Payment link could not be created. Please try again.');
+        setStep('form');
+        return;
+      }
+
+      onSaveRef.current?.(capturedEmail, fullAddress, capturedPhone, capturedName);
+      setStep('processing');
+      openExternalLink(authorizationUrl);
+
+      const miniAppUrl = getTelegramMiniAppUrl();
+      setErrorMsg(miniAppUrl
+        ? 'Payment opened securely outside Telegram. After payment, return here to track your order.'
+        : 'Payment opened securely outside Telegram. After payment, reopen NairaBulk to track your order.');
+      setStep('form');
+      return;
+    }
+
     await loadPaystackScript();
 
     if (!window.PaystackPop) {
@@ -121,12 +148,6 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       setStep('form');
       return;
     }
-
-    // Capture values for closure (avoid stale state)
-    const capturedEmail   = email.trim();
-    const capturedName    = name.trim();
-    const capturedPhone   = phone.trim();
-    const capturedAddress = fullAddress;
 
     const handler = window.PaystackPop.setup({
       key:      PAYSTACK_PUBLIC_KEY,
@@ -141,12 +162,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           { display_name: 'Address',  variable_name: 'address',  value: capturedAddress },
         ],
       },
-      // IMPORTANT: must be plain function expressions, not async arrow fns at top level
       onClose: function () {
         setStep('form');
       },
       callback: function (response: { reference: string }) {
-        // Verify asynchronously; keep callback sync to satisfy Paystack
         verifyPayment(response.reference).then((verification) => {
           if (verification?.status === 'success') {
             setSuccessRef(response.reference);
@@ -164,108 +183,146 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-md border border-gray-100 dark:border-gray-800 overflow-hidden">
-
-        <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-gray-100 dark:border-gray-800">
-          <div>
-            <h2 className="text-lg font-bold text-gray-900 dark:text-white">Complete Purchase</h2>
-            <p className="text-xs text-gray-400 mt-0.5 truncate max-w-[260px]">{product.title}</p>
+    <div className="fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center sm:p-4">
+      <div className="bg-white dark:bg-gray-900 sm:rounded-2xl rounded-t-2xl shadow-2xl w-full max-w-md max-h-[92vh] border border-gray-100 dark:border-gray-800 overflow-hidden flex flex-col">
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-gray-100 dark:border-gray-800 flex-shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-9 h-9 rounded-lg bg-[#EEF2FF] flex items-center justify-center flex-shrink-0">
+              <svg className="w-5 h-5 text-[#4338CA]" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" />
+              </svg>
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-[17px] font-bold text-gray-900 dark:text-white leading-tight">Safe Deal checkout</h2>
+              <p className="text-[11px] text-gray-400 truncate">Protected payment · held until delivery</p>
+            </div>
           </div>
           <button onClick={onClose} disabled={step === 'processing'}
-            className="w-8 h-8 flex items-center justify-center rounded-full text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition-all disabled:opacity-30">
+            className="w-8 h-8 flex items-center justify-center rounded-full text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition-all disabled:opacity-30"
+            aria-label="Close">
             <Icon name="close" className="w-5 h-5" />
           </button>
         </div>
 
         {/* Product strip */}
-        <div className="flex items-center gap-3 px-6 py-3 bg-green-50 dark:bg-green-900/10">
+        <div className="flex items-center gap-3 px-5 py-3 bg-[#F5F7FF] dark:bg-indigo-900/10 flex-shrink-0">
           {product.images?.[0] && (
-            <img src={product.images[0]} alt="" className="w-12 h-12 rounded-xl object-cover flex-shrink-0" />
+            <img src={product.images[0]} alt="" className="w-12 h-12 rounded-lg object-cover flex-shrink-0" />
           )}
           <div className="flex-1 min-w-0">
             <p className="text-sm font-semibold text-gray-900 dark:text-white truncate">{product.title}</p>
-            <p className="text-xs text-gray-400">{product.location}</p>
+            <p className="text-xs text-gray-500">{product.location}</p>
           </div>
-          <p className="text-xl font-bold text-green-600 dark:text-green-400 flex-shrink-0">
+          <p className="text-base font-bold text-[#4338CA] flex-shrink-0">
             ₦{product.price.toLocaleString()}
           </p>
         </div>
 
-        <div className="px-6 py-5 max-h-[60vh] overflow-y-auto">
-
+        <div className="px-5 py-4 overflow-y-auto">
           {step === 'form' && (
-            <form onSubmit={handlePay} className="space-y-4">
+            <form onSubmit={handlePay} className="space-y-3.5">
+              {/* Safe Deal info */}
+              <div className="flex gap-2.5 bg-[#EEF2FF] dark:bg-indigo-900/10 border border-indigo-100 dark:border-indigo-800/40 rounded-xl p-3">
+                <svg className="w-4 h-4 text-[#4338CA] flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 3 4.5 6v6c0 4.5 3.2 7.5 7.5 9 4.3-1.5 7.5-4.5 7.5-9V6L12 3Z" />
+                </svg>
+                <p className="text-[11px] text-gray-600 dark:text-gray-300 leading-relaxed">
+                  Your payment is held securely during delivery. Once the seller marks the item delivered, you have <b>24 hours</b> to confirm or report a problem before the seller is paid.
+                </p>
+              </div>
+
               {[
-                { label: 'Full Name',  value: name,    set: setName,    type: 'text',  ph: 'Aminu Musa' },
+                { label: 'Full name',  value: name,    set: setName,    type: 'text',  ph: 'Aminu Musa' },
                 { label: 'Phone',      value: phone,   set: setPhone,   type: 'tel',   ph: '+234 800 000 0000' },
                 { label: 'Email',      value: email,   set: setEmail,   type: 'email', ph: 'you@example.com', note: 'for receipt' },
               ].map(({ label, value, set, type, ph, note }) => (
                 <div key={label}>
-                  <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
+                  <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">
                     {label}
-                    {note && <span className="ml-1.5 text-xs font-normal text-gray-400">({note})</span>}
+                    {note && <span className="ml-1.5 font-normal text-gray-400">({note})</span>}
                   </label>
                   <input
                     type={type}
                     value={value}
                     onChange={e => { (set as any)(e.target.value); setErrorMsg(''); }}
                     placeholder={ph}
-                    className="w-full px-4 py-3 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-gray-900 dark:text-gray-100 text-sm placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-green-400 focus:border-green-400 transition-all"
+                    className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-gray-900 dark:text-gray-100 text-sm placeholder-gray-400 focus:outline-none focus:border-[#4338CA] focus:ring-1 focus:ring-[#4338CA] transition-all"
                     required
                   />
                 </div>
               ))}
 
               <div>
-                <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
-                  Delivery State
-                </label>
+                <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">Delivery state</label>
                 <select
                   value={state}
                   onChange={e => { setState(e.target.value); setErrorMsg(''); }}
-                  className="w-full px-4 py-3 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-gray-900 dark:text-gray-100 text-sm focus:outline-none focus:ring-2 focus:ring-green-400 focus:border-green-400 transition-all"
+                  className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-gray-900 dark:text-gray-100 text-sm focus:outline-none focus:border-[#4338CA] focus:ring-1 focus:ring-[#4338CA] transition-all"
                   required
                 >
                   <option value="">Select a state…</option>
-                  {DELIVERY_STATES.map(s => <option key={s} value={s}>{s}</option>)}
+                  {NIGERIA_STATES.map(s => <option key={s} value={s}>{s}</option>)}
                 </select>
-                <p className="text-xs text-gray-400 mt-1">We currently only deliver to Lagos, Abuja, Kano & Kaduna.</p>
               </div>
 
               <div>
-                <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
-                  Delivery Address
-                </label>
+                <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">Delivery address</label>
                 <textarea
                   value={address}
                   onChange={e => { setAddress(e.target.value); setErrorMsg(''); }}
                   placeholder="House number, street, area, city…"
-                  rows={3}
-                  className="w-full px-4 py-3 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-gray-900 dark:text-gray-100 text-sm placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-green-400 focus:border-green-400 transition-all resize-none"
+                  rows={2}
+                  className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-gray-900 dark:text-gray-100 text-sm placeholder-gray-400 focus:outline-none focus:border-[#4338CA] focus:ring-1 focus:ring-[#4338CA] transition-all resize-none"
                   required
                 />
+              </div>
+
+              {/* Fee breakdown */}
+              <div className="bg-gray-50 dark:bg-gray-800/60 rounded-xl p-3.5 space-y-1.5 text-sm">
+                <div className="flex justify-between text-gray-500 dark:text-gray-400">
+                  <span>Item price</span>
+                  <span className="text-gray-800 dark:text-gray-200 font-medium">₦{product.price.toLocaleString()}</span>
+                </div>
+                <div className="flex justify-between text-gray-500 dark:text-gray-400">
+                  <span>Delivery</span>
+                  <span className="text-gray-700 dark:text-gray-300 font-medium">Arranged with seller</span>
+                </div>
+                <div className="flex justify-between text-gray-500 dark:text-gray-400">
+                  <span>Buyer protection</span>
+                  <span className="text-[#4338CA] font-semibold">Free</span>
+                </div>
+                <div className="border-t border-gray-200 dark:border-gray-700 pt-2 flex justify-between font-bold text-gray-900 dark:text-white">
+                  <span>Total</span>
+                  <span>₦{product.price.toLocaleString()}</span>
+                </div>
+                <p className="text-[10.5px] text-gray-400 pt-0.5">
+                  Delivery cost is agreed with the seller and is not included in this total.
+                </p>
               </div>
 
               {errorMsg && <p className="text-sm text-red-500">{errorMsg}</p>}
 
               <button
                 type="submit"
-                className="w-full bg-green-500 hover:bg-green-600 active:bg-green-700 text-white font-bold py-3.5 rounded-xl transition-colors shadow-md shadow-green-200 dark:shadow-green-900/30"
+                className="w-full bg-[#4338CA] hover:bg-[#3730A3] active:bg-[#312E81] text-white font-bold py-3.5 rounded-lg transition-colors flex items-center justify-center gap-2"
               >
-                Pay ₦{product.price.toLocaleString()}
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+                </svg>
+                Pay ₦{product.price.toLocaleString()} securely
               </button>
 
-              <p className="text-center text-xs text-gray-400">
-                Secured by <span className="font-semibold text-gray-600 dark:text-gray-400">Paystack</span> · Cards, Bank Transfer, USSD & More
+              <p className="text-center text-[11px] text-gray-400">
+                Secured by <span className="font-semibold text-gray-600 dark:text-gray-300">Paystack</span> · Cards, Bank Transfer, USSD & More
               </p>
             </form>
           )}
 
           {step === 'processing' && (
-            <div className="flex flex-col items-center py-8 gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-green-100 dark:bg-green-900/20 flex items-center justify-center">
-                <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-green-500" />
+            <div className="flex flex-col items-center py-10 gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-indigo-100 dark:bg-indigo-900/20 flex items-center justify-center">
+                <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-[#4338CA]" />
               </div>
               <div className="text-center">
                 <p className="font-semibold text-gray-800 dark:text-gray-200">Opening payment window…</p>
@@ -275,49 +332,61 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           )}
 
           {step === 'success' && (
-            <div className="flex flex-col items-center py-8 gap-4">
-              <div className="w-16 h-16 rounded-2xl bg-green-100 dark:bg-green-900/20 flex items-center justify-center">
-                <svg className="w-8 h-8 text-green-500" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor">
+            <div className="flex flex-col items-center py-8 gap-3">
+              <div className="w-16 h-16 rounded-2xl bg-indigo-100 dark:bg-indigo-900/20 flex items-center justify-center">
+                <svg className="w-8 h-8 text-[#4338CA]" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
                 </svg>
               </div>
               <div className="text-center">
-                <p className="font-bold text-gray-900 dark:text-white text-lg">Payment Successful!</p>
-                <p className="text-sm text-gray-400 mt-1">Your order has been placed. The seller will contact you shortly.</p>
+                <p className="font-bold text-gray-900 dark:text-white text-lg">Payment held in Safe Deal</p>
+                <p className="text-sm text-gray-500 mt-1 max-w-xs">
+                  We've notified the seller. Your money is held securely until you confirm delivery — track and manage this order in Safe Deal.
+                </p>
                 {successRef && <p className="text-xs text-gray-300 dark:text-gray-600 mt-2 font-mono break-all">{successRef}</p>}
               </div>
-              <button
-                onClick={onClose}
-                className="mt-2 bg-green-500 hover:bg-green-600 text-white font-bold px-8 py-2.5 rounded-xl transition-colors"
-              >
-                Done
-              </button>
+              <div className="flex flex-col w-full gap-2 mt-3">
+                {onViewOrders && (
+                  <button
+                    onClick={onViewOrders}
+                    className="w-full bg-[#4338CA] hover:bg-[#3730A3] text-white font-bold py-3 rounded-lg transition-colors"
+                  >
+                    View Safe Deal order
+                  </button>
+                )}
+                <button
+                  onClick={onClose}
+                  className="w-full py-2.5 rounded-lg border border-gray-200 dark:border-gray-700 text-sm font-semibold text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
+                >
+                  Done
+                </button>
+              </div>
             </div>
           )}
 
           {step === 'failed' && (
-            <div className="flex flex-col items-center py-8 gap-4">
+            <div className="flex flex-col items-center py-8 gap-3">
               <div className="w-16 h-16 rounded-2xl bg-red-100 dark:bg-red-900/20 flex items-center justify-center">
                 <svg className="w-8 h-8 text-red-500" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9 3.75h.008v.008H12v-.008Z" />
                 </svg>
               </div>
               <div className="text-center">
-                <p className="font-bold text-gray-900 dark:text-white text-lg">Payment Failed</p>
-                <p className="text-sm text-gray-400 mt-1">Something went wrong. Please try again.</p>
+                <p className="font-bold text-gray-900 dark:text-white text-lg">Payment failed</p>
+                <p className="text-sm text-gray-500 mt-1">Something went wrong. You have not been charged.</p>
               </div>
-              <div className="flex gap-3 mt-2">
+              <div className="flex gap-3 mt-2 w-full">
                 <button
                   onClick={onClose}
-                  className="px-5 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 text-sm font-semibold text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
+                  className="flex-1 py-2.5 rounded-lg border border-gray-200 dark:border-gray-700 text-sm font-semibold text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
                 >
                   Cancel
                 </button>
                 <button
                   onClick={() => setStep('form')}
-                  className="px-5 py-2.5 rounded-xl bg-green-500 hover:bg-green-600 text-white text-sm font-semibold transition-colors"
+                  className="flex-1 py-2.5 rounded-lg bg-[#4338CA] hover:bg-[#3730A3] text-white text-sm font-semibold transition-colors"
                 >
-                  Try Again
+                  Try again
                 </button>
               </div>
             </div>

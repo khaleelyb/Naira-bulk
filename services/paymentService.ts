@@ -12,17 +12,6 @@ export interface InitiatePaymentParams {
   sellerId?: string;
 }
 
-export interface InitiateCartPaymentParams {
-  sellerId: string;
-  items: { productId: string; productTitle: string; quantity: number; unitPrice: number }[];
-  totalAmount: number;
-  buyerId: string;
-  buyerName: string;
-  buyerEmail: string;
-  buyerPhone: string;
-  buyerAddress: string;
-}
-
 export interface PaymentInitResult {
   reference: string;
   orderId: string;
@@ -30,6 +19,9 @@ export interface PaymentInitResult {
   currency: string;
   customer: { name: string; email: string };
   productTitle: string;
+  /** Paystack-hosted payment URL for external-browser checkout. */
+  authorizationUrl?: string;
+  authorization_url?: string;
 }
 
 export interface PaymentVerifyResult {
@@ -48,33 +40,6 @@ export const initiatePayment = async (
     if (error) { console.error('initiatePayment error:', error); return null; }
     return data as PaymentInitResult;
   } catch (err) { console.error('initiatePayment unexpected error:', err); return null; }
-};
-
-export const initiateCartPayment = async (
-  params: InitiateCartPaymentParams
-): Promise<PaymentInitResult | null> => {
-  try {
-    const productTitle = params.items.length === 1
-      ? `${params.items[0].productTitle}${params.items[0].quantity > 1 ? ` ×${params.items[0].quantity}` : ''}`
-      : `${params.items.length} items (cart order)`;
-
-    const { data, error } = await supabase.functions.invoke('paystack-charge', {
-      body: {
-        productId: params.items[0].productId,
-        productTitle,
-        amount: params.totalAmount,
-        buyerId: params.buyerId,
-        buyerName: params.buyerName,
-        buyerEmail: params.buyerEmail,
-        buyerPhone: params.buyerPhone,
-        buyerAddress: params.buyerAddress,
-        sellerId: params.sellerId,
-        cartItems: params.items,
-      },
-    });
-    if (error) { console.error('initiateCartPayment error:', error); return null; }
-    return data as PaymentInitResult;
-  } catch (err) { console.error('initiateCartPayment unexpected error:', err); return null; }
 };
 
 export const verifyPayment = async (

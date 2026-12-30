@@ -1,112 +1,103 @@
-
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { Product } from '../types';
+import { Product, User } from '../types';
 import { ProductCard } from './ProductCard';
 
-// Number of products to load per batch
-const BATCH_SIZE = 8;
-const DISPLAY_COUNT_STORAGE_PREFIX = 'nairabulk-product-grid-display-count:';
-
-const getProductListStorageKey = (products: Product[]) => {
-  const productSignature = products.map(product => product.id).join('|');
-  return `${DISPLAY_COUNT_STORAGE_PREFIX}${productSignature}`;
-};
-
-const getStoredDisplayCount = (storageKey: string, productCount: number) => {
-  if (typeof window === 'undefined') return BATCH_SIZE;
-
-  const storedValue = window.sessionStorage.getItem(storageKey);
-  const parsedValue = storedValue ? Number(storedValue) : BATCH_SIZE;
-
-  if (!Number.isFinite(parsedValue) || parsedValue < BATCH_SIZE) {
-    return Math.min(BATCH_SIZE, Math.max(productCount, BATCH_SIZE));
-  }
-
-  return Math.min(Math.max(parsedValue, BATCH_SIZE), Math.max(productCount, BATCH_SIZE));
-};
+// Number of products to reveal per batch
+const BATCH_SIZE = 10;
 
 interface ProductGridProps {
   products: Product[];
+  users?: User[];
   onMessageSeller: (product: Product) => void;
   savedProductIds: Set<string>;
   onToggleSave: (productId: string) => void;
   onSelectProduct: (product: Product) => void;
+  /** Opens a seller's storefront from a product card */
+  onSelectShop?: (seller: User) => void;
   children?: (props: { product: Product }) => React.ReactNode;
-  savedDisplayCount?: number;
-  onDisplayCountChange?: (count: number) => void;
 }
 
-export const ProductGrid: React.FC<ProductGridProps> = ({ 
-  products, onMessageSeller, savedProductIds, onToggleSave, onSelectProduct, children,
-  savedDisplayCount, onDisplayCountChange,
+export const ProductGrid: React.FC<ProductGridProps> = ({
+  products, users = [], onMessageSeller, savedProductIds, onToggleSave, onSelectProduct, onSelectShop, children,
 }) => {
-  const storageKey = useMemo(() => getProductListStorageKey(products), [products]);
-  const [displayCount, setDisplayCount] = useState(() => savedDisplayCount ?? getStoredDisplayCount(storageKey, products.length));
+  const listKey = useMemo(() => products.map(p => p.id).join('|'), [products]);
+  const [visibleCount, setVisibleCount] = useState(BATCH_SIZE);
   const loaderRef = useRef<HTMLDivElement | null>(null);
 
+  // Start each new product list (filter, search, store, etc.) from the first batch.
   useEffect(() => {
-    const restoredCount = savedDisplayCount ?? getStoredDisplayCount(storageKey, products.length);
-    setDisplayCount(restoredCount);
-    onDisplayCountChange?.(restoredCount);
-  }, [savedDisplayCount, storageKey, products.length, onDisplayCountChange]);
+    setVisibleCount(BATCH_SIZE);
+  }, [listKey]);
 
-  const updateDisplayCount = (count: number) => {
-    const nextCount = Math.min(Math.max(count, BATCH_SIZE), Math.max(products.length, BATCH_SIZE));
-    setDisplayCount(nextCount);
-    onDisplayCountChange?.(nextCount);
-    if (typeof window !== 'undefined') {
-      window.sessionStorage.setItem(storageKey, String(nextCount));
-    }
+  const shownCount = Math.min(visibleCount, products.length);
+  const remainingCount = Math.max(products.length - shownCount, 0);
+  const hasMore = remainingCount > 0;
+
+  const loadMore = () => {
+    setVisibleCount(count => Math.min(count + BATCH_SIZE, products.length));
   };
 
-  const displayedProducts = products.slice(0, displayCount);
-  const hasMore = displayCount < products.length;
-
+  // Auto-load the next batch as the sentinel approaches the viewport.
+  // A manual "Show more" button is also rendered as a fallback for browsers without IntersectionObserver.
   useEffect(() => {
+    if (!hasMore) return;
+    const loader = loaderRef.current;
+    if (!loader || typeof IntersectionObserver === 'undefined') return;
+
     const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting && hasMore) {
-          updateDisplayCount(displayCount + BATCH_SIZE);
+      entries => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          setVisibleCount(count => Math.min(count + BATCH_SIZE, products.length));
         }
       },
       { rootMargin: '400px' }
     );
-    const currentLoader = loaderRef.current;
-    if (currentLoader) observer.observe(currentLoader);
-    return () => { if (currentLoader) observer.unobserve(currentLoader); };
-  }, [hasMore, displayCount]);
-  // ... rest of render stays the same
+    observer.observe(loader);
+    return () => observer.disconnect();
+  }, [hasMore, products.length, listKey]);
+
+  const displayedProducts = products.slice(0, shownCount);
 
   return (
-    <section className="pb-12">
-      <div className="container mx-auto px-4">
+    <section className="pb-8">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6">
         {products.length > 0 ? (
           <>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2 sm:gap-3">
               {displayedProducts.map(product => (
                 <div key={product.id}>
-                  <ProductCard 
-                    product={product} 
+                  <ProductCard
+                    product={product}
+                    seller={users.find(u => u.id === product.sellerId) ?? null}
                     onMessageSeller={onMessageSeller}
                     isSaved={savedProductIds.has(product.id)}
                     onToggleSave={() => onToggleSave(product.id)}
                     onSelectProduct={onSelectProduct}
+                    onSelectShop={onSelectShop}
                   />
-                  {/* For rendering additional controls like Edit/Delete */}
                   {children && children({ product })}
                 </div>
               ))}
             </div>
-            <div ref={loaderRef} className="h-20 flex justify-center items-center">
-              {hasMore && (
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-green-600" aria-label="Loading more products"></div>
-              )}
-            </div>
+            {hasMore && (
+              <div ref={loaderRef} className="pt-5 flex flex-col items-center gap-2">
+                <button
+                  type="button"
+                  onClick={loadMore}
+                  className="px-4 py-2 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-gray-900 text-[#4338CA] dark:text-indigo-300 text-sm font-semibold hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition-colors"
+                >
+                  Show more listings
+                </button>
+                <span className="text-[11.5px] text-slate-400 dark:text-gray-500">
+                  Showing {shownCount} of {products.length}
+                </span>
+              </div>
+            )}
           </>
         ) : (
-          <div className="text-center py-12 bg-gray-100 dark:bg-gray-800 rounded-lg">
-            <h3 className="text-xl font-semibold text-gray-700 dark:text-gray-300">No products found</h3>
-            <p className="text-gray-500 dark:text-gray-400 mt-2">Try adjusting your search or category filters.</p>
+          <div className="text-center py-12 bg-white dark:bg-gray-900 rounded-2xl border border-dashed border-slate-200 dark:border-gray-700">
+            <h3 className="text-lg font-bold text-slate-700 dark:text-slate-300">No listings found</h3>
+            <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm">Try adjusting your search or category filters.</p>
           </div>
         )}
       </div>

@@ -1,27 +1,23 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Product, User } from '../types';
 import { Icon } from './Icon';
 import { PaymentModal } from './PaymentModal';
-import { CART_CATEGORIES } from '../constants';
-import { SizePicker } from './SizePicker';
-import { CART_CATEGORIES, SIZE_CATEGORIES } from '../constants';
 
-const VerifiedBadge = () => (
-  <svg className="w-4 h-4 text-blue-500 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor" title="Verified seller">
-    <path fillRule="evenodd" d="M8.603 3.799A4.49 4.49 0 0 1 12 2.25c1.357 0 2.573.6 3.397 1.549a4.49 4.49 0 0 1 3.498 1.307 4.491 4.491 0 0 1 1.307 3.497A4.49 4.49 0 0 1 21.75 12a4.49 4.49 0 0 1-1.549 3.397 4.491 4.491 0 0 1-1.307 3.497 4.491 4.491 0 0 1-3.497 1.307A4.49 4.49 0 0 1 12 21.75a4.49 4.49 0 0 1-3.397-1.549 4.491 4.491 0 0 1-3.497-1.307 4.491 4.491 0 0 1-1.307-3.497A4.49 4.49 0 0 1 2.25 12a4.49 4.49 0 0 1 1.549-3.397 4.491 4.491 0 0 1 1.307-3.497 4.491 4.491 0 0 1 3.497-1.307Zm7.007 6.387a.75.75 0 1 0-1.22-.872l-3.236 4.53L9.53 12.22a.75.75 0 0 0-1.06 1.06l2.25 2.25a.75.75 0 0 0 1.14-.094l3.75-5.25Z" clipRule="evenodd" />
+const VerifiedBadge = ({ className = 'w-4 h-4' }: { className?: string }) => (
+  <svg className={`${className} text-blue-500 flex-shrink-0`} viewBox="0 0 24 24" fill="currentColor" title="Verified">
+    <path fillRule="evenodd" d="M8.603 3.799A4.49 4.49 0 0 1 12 2.25c1.357 0 2.573.6 3.397 1.549a4.49 4.49 0 0 1 3.498 1.307 4.491 4.491 0 0 1 1.307 3.497A4.49 4.49 0 0 1 21.75 12a4.49 4.49 0 0 1-1.549 3.397 4.491 4.491 0 0 1-1.307 3.497 4.491 4.491 0 0 1-3.497 1.307A4.49 4.49 0 0 1 12 21.75a4.49 4.49 0 0 1-3.397-1.549 4.491 4.491 0 0 1-3.497-1.307 4.491 4.491 0 0 1-1.307-3.497A4.49 4.49 0 0 1 2.25 12a4.49 4.49 0 0 1 1.549-3.397 4.491 4.491 0 0 1 1.307-3.497 4.49 4.49 0 0 1 3.497-1.307Zm7.007 6.387a.75.75 0 1 0-1.22-.872l-3.236 4.53L9.53 12.22a.75.75 0 0 0-1.06 1.06l2.25 2.25a.75.75 0 0 0 1.14-.094l3.75-5.25Z" clipRule="evenodd" />
   </svg>
 );
 
-const BoostedBadge = () => (
-  <span className="inline-flex items-center gap-1 bg-amber-100 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400 text-[10px] font-bold px-1.5 py-0.5 rounded-full">
-    <svg className="w-2.5 h-2.5" viewBox="0 0 24 24" fill="currentColor">
-      <path fillRule="evenodd" d="M9 4.5a.75.75 0 0 1 .721.544l.813 2.846a3.75 3.75 0 0 0 2.576 2.576l2.846.813a.75.75 0 0 1 0 1.442l-2.846.813a3.75 3.75 0 0 0-2.576 2.576l-.813 2.846a.75.75 0 0 1-1.442 0l-.813-2.846a3.75 3.75 0 0 0-2.576-2.576l-2.846-.813a.75.75 0 0 1 0-1.442l2.846-.813A3.75 3.75 0 0 0 7.466 7.89l.813-2.846A.75.75 0 0 1 9 4.5Z" clipRule="evenodd" />
-    </svg>
-    TOP
-  </span>
-);
+const isActiveBoosted = (u: User | null | undefined) =>
+  !!u && !!u.isBoosted && (!u.boostedUntil || new Date(u.boostedUntil) > new Date());
 
-const isActiveBoosted = (u: any) => u.isBoosted && (!u.boostedUntil || new Date(u.boostedUntil) > new Date());
+const SAFETY_TIPS = [
+  'Avoid paying in advance, even for delivery',
+  "Meet with the seller at a safe public place",
+  "Inspect the item to make sure it's what you really want",
+  "Only pay if you're satisfied",
+];
 
 interface ProductDetailPageProps {
   product: Product;
@@ -33,9 +29,11 @@ interface ProductDetailPageProps {
   isSaved: boolean;
   onToggleSave: () => void;
   onPaymentSuccess?: (reference: string) => void;
-  onAddToCart: (product: Product) => void;
-  cartItemCount: number;
   onSaveBuyerDetails?: (email: string, address: string, phone: string, name: string) => void;
+  onViewOrders?: () => void;
+  /** Opens the seller's storefront */
+  onVisitStore?: (seller: User) => void;
+  sellerProductCount?: number;
 }
 
 export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
@@ -48,18 +46,26 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   isSaved,
   onToggleSave,
   onPaymentSuccess,
-  onAddToCart,
-  cartItemCount,
   onSaveBuyerDetails,
+  onViewOrders,
+  onVisitStore,
+  sellerProductCount = 0,
 }) => {
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
-  const [selectedSize, setSelectedSize] = useState<string | null>(null);
-const [sizeError, setSizeError] = useState(false);
-const needsSize = !!SIZE_CATEGORIES[product.category];
+  const [descExpanded, setDescExpanded] = useState(false);
+  const [reported, setReported] = useState(false);
 
- 
+  // Reset local UI when switching between products
+  useEffect(() => {
+    setSelectedImageIndex(0);
+    setIsLightboxOpen(false);
+    setIsPaymentModalOpen(false);
+    setDescExpanded(false);
+    setReported(false);
+  }, [product.id]);
+
   const images = product.images && product.images.length > 0 ? product.images : [];
 
   // Only admins can see phone number, WhatsApp, and Call buttons
@@ -69,51 +75,85 @@ const needsSize = !!SIZE_CATEGORIES[product.category];
   const waPhone = dialPhone.startsWith('+') ? dialPhone.slice(1) : dialPhone;
   const hasPhone = isAdmin && dialPhone.length >= 7;
 
-  // Add to Cart only available for consumable/personal care categories
-  const canAddToCart = CART_CATEGORIES.has(product.category);
+  const isOwnListing = currentUser?.id === product.sellerId;
+  const boosted = isActiveBoosted(seller);
+
+  // Turn "Label: value" lines from the description into spec chips
+  const specPairs = useMemo(() => {
+    const pairs: { label: string; value: string }[] = [];
+    for (const line of (product.description || '').split('\n')) {
+      const m = line.match(/^\s*([A-Za-z][A-Za-z0-9 /&_-]{1,28}):\s*(.+)$/);
+      if (m) {
+        const value = m[2].trim();
+        if (value && !pairs.some(p => p.label.toLowerCase() === m[1].trim().toLowerCase())) {
+          pairs.push({ label: m[1].trim(), value });
+        }
+      }
+      if (pairs.length >= 9) break;
+    }
+    return pairs;
+  }, [product.description]);
 
   const whatsappMessage = encodeURIComponent(
-    `Hi, I'm interested in your "${product.title}" listed on Nairabulk. Is it still available?`
+    `Hi, I'm interested in your "${product.title}" listed on NairaBulk. Is it still available?`
   );
 
-  const isOwnListing = currentUser?.id === product.sellerId;
-
   const handleBuyNow = () => {
-  if (!currentUser) { onLoginClick(); return; }
-  if (isOwnListing) return;
-  if (needsSize && !selectedSize) { setSizeError(true); return; }
-  setIsPaymentModalOpen(true);
-};
+    if (!currentUser) { onLoginClick(); return; }
+    if (isOwnListing) return;
+    setIsPaymentModalOpen(true);
+  };
+
+  const handleReport = () => {
+    if (reported) return;
+    setReported(true);
+  };
+
+  const longDescription = (product.description || '').length > 260 || (product.description || '').split('\n').length > 7;
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-950">
+    <div className="min-h-screen bg-[#F4F2ED] dark:bg-gray-950 pb-8" style={{ fontFamily: "'Plus Jakarta Sans', 'Segoe UI', sans-serif" }}>
 
-      {/* Back button */}
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-5 pb-2">
-        <button
-          onClick={onClose}
-          className="flex items-center gap-1.5 text-gray-500 dark:text-gray-400 hover:text-green-500 dark:hover:text-green-400 text-sm font-medium transition-colors"
-        >
-          <svg fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-4 h-4">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5" />
-          </svg>
-          Back to results
-        </button>
+      {/* ── Top bar: back / save / language ── */}
+      <div className="sticky top-0 md:top-12 z-30 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800">
+        <div className="max-w-5xl mx-auto px-3 sm:px-6 h-12 flex items-center gap-2">
+          <button
+            onClick={onClose}
+            aria-label="Back"
+            className="w-9 h-9 -ml-1.5 flex items-center justify-center rounded-full text-[#4338CA] hover:bg-indigo-50 dark:hover:bg-gray-800 transition-colors"
+          >
+            <svg fill="none" viewBox="0 0 24 24" strokeWidth={2.3} stroke="currentColor" className="w-5 h-5">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5" />
+            </svg>
+          </button>
+          <button onClick={onClose} className="text-[15px] font-semibold text-gray-800 dark:text-gray-100 hover:text-[#4338CA] transition-colors">
+            Home
+          </button>
+          <div className="flex-1" />
+          <button onClick={onToggleSave} aria-label={isSaved ? 'Remove from saved' : 'Save listing'} className="w-9 h-9 flex items-center justify-center rounded-full text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors">
+            <svg className="w-[19px] h-[19px]" viewBox="0 0 24 24" fill={isSaved ? '#4338CA' : 'none'} stroke={isSaved ? '#4338CA' : 'currentColor'} strokeWidth={1.9}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M17.593 3.322c1.1.128 1.907 1.077 1.907 2.185V21L12 17.25 4.5 21V5.507c0-1.108.806-2.057 1.907-2.185a48.507 48.507 0 0 1 11.186 0Z" />
+            </svg>
+          </button>
+          <span className="hidden sm:flex items-center gap-1 text-xs font-medium text-gray-500 dark:text-gray-400 pl-1">
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M12 21a9.004 9.004 0 0 0 8.716-6.747M12 21a9.004 9.004 0 0 1-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 0 1 7.843 4.582M12 3a8.997 8.997 0 0 0-7.843 4.582m15.686 0A11.953 11.953 0 0 1 12 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0 1 21 12c0 .778-.099 1.533-.284 2.253m-18.432 0A8.959 8.959 0 0 1 3 12c0-.778.099-1.533.284-2.253" /></svg>
+            EN
+          </span>
+        </div>
       </div>
 
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 pb-16">
-
+      <div className="max-w-5xl mx-auto sm:px-6 sm:pt-4">
         {/* ── IMAGE ── */}
-        <div className="bg-white dark:bg-gray-900 rounded-2xl overflow-hidden border border-gray-100 dark:border-gray-800 mb-4">
+        <div className="relative bg-white dark:bg-gray-900 overflow-hidden sm:rounded-xl border-b sm:border border-gray-100 dark:border-gray-800">
           <div
-            className="relative cursor-zoom-in bg-gray-100 dark:bg-gray-800 overflow-hidden h-[400px]"
+            className="relative cursor-zoom-in bg-gray-100 dark:bg-gray-800 overflow-hidden h-[320px] sm:h-[440px]"
             onClick={() => images.length > 0 && setIsLightboxOpen(true)}
           >
             {images.length > 0 ? (
               <img
                 src={images[selectedImageIndex]}
                 alt={product.title}
-                className="w-full h-full object-cover hover:scale-105 transition-transform duration-500"
+                className="w-full h-full object-cover"
               />
             ) : (
               <div className="w-full h-full flex items-center justify-center text-gray-300 dark:text-gray-600">
@@ -122,26 +162,55 @@ const needsSize = !!SIZE_CATEGORIES[product.category];
                 </svg>
               </div>
             )}
-            {images.length > 0 && (
-              <div className="absolute bottom-3 right-3 bg-black/40 backdrop-blur-sm text-white text-xs px-2.5 py-1 rounded-full flex items-center gap-1.5 pointer-events-none">
-                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" />
-                </svg>
-                Tap to expand
-              </div>
+
+            {/* Badge overlay */}
+            {(boosted || seller?.isAdmin) && (
+              <span className={`absolute top-2.5 left-2.5 text-[10px] font-extrabold px-2.5 py-1 rounded-full uppercase tracking-wider shadow-sm ${boosted ? 'bg-[#F59E0B] text-[#0F172A]' : 'bg-[#0F172A] text-white'}`}>
+                {boosted ? 'Featured' : 'Official'}
+              </span>
+            )}
+
+            {/* Category chip */}
+            <span className="absolute bottom-2.5 left-2.5 bg-black/55 backdrop-blur-sm text-white text-[11px] font-medium px-2.5 py-1 rounded-full">
+              {product.category}
+            </span>
+
+            {/* Image counter */}
+            {images.length > 1 && (
+              <span className="absolute bottom-2.5 right-2.5 bg-black/55 text-white text-[11px] font-medium px-2.5 py-1 rounded-full">
+                {selectedImageIndex + 1} / {images.length}
+              </span>
+            )}
+
+            {/* Prev / Next arrows */}
+            {images.length > 1 && (
+              <>
+                <button
+                  aria-label="Previous photo"
+                  onClick={e => { e.stopPropagation(); setSelectedImageIndex(i => (i === 0 ? images.length - 1 : i - 1)); }}
+                  className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/90 text-gray-700 shadow flex items-center justify-center hover:bg-white"
+                >
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5" /></svg>
+                </button>
+                <button
+                  aria-label="Next photo"
+                  onClick={e => { e.stopPropagation(); setSelectedImageIndex(i => (i === images.length - 1 ? 0 : i + 1)); }}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/90 text-gray-700 shadow flex items-center justify-center hover:bg-white"
+                >
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" /></svg>
+                </button>
+              </>
             )}
           </div>
 
           {images.length > 1 && (
-            <div className="flex gap-3 p-4 overflow-x-auto bg-gray-50 dark:bg-gray-800/50">
+            <div className="flex gap-2 p-3 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
               {images.map((img, idx) => (
                 <button
                   key={idx}
                   onClick={() => setSelectedImageIndex(idx)}
-                  className={`flex-shrink-0 w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden border-2 transition-all duration-200 ${
-                    selectedImageIndex === idx
-                      ? 'border-green-500 shadow-md shadow-green-200 dark:shadow-green-900/40 opacity-100'
-                      : 'border-transparent opacity-60 hover:opacity-90 hover:border-gray-300 dark:hover:border-gray-600'
+                  className={`flex-shrink-0 w-14 h-14 rounded-lg overflow-hidden border-2 transition-all ${
+                    selectedImageIndex === idx ? 'border-[#4338CA]' : 'border-transparent opacity-60 hover:opacity-100'
                   }`}
                 >
                   <img src={img} alt={`View ${idx + 1}`} className="w-full h-full object-cover" />
@@ -151,165 +220,241 @@ const needsSize = !!SIZE_CATEGORIES[product.category];
           )}
         </div>
 
-        {/* ── DETAILS ── */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 sm:gap-4 mt-2 sm:mt-4">
+          {/* ── LEFT COLUMN ── */}
+          <div className="md:col-span-2 space-y-2.5 sm:space-y-4">
 
-          {/* Left: title + description */}
-<div className="md:col-span-2 space-y-4">
-  <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 p-5">
-    <span className="inline-block text-xs font-semibold text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-900/20 px-2.5 py-0.5 rounded-full mb-3">
-      {product.category}
-    </span>
-    <h1 className="text-2xl font-bold text-gray-900 dark:text-white leading-snug">{product.title}</h1>
-    <p className="text-3xl font-bold text-green-500 mt-3">₦{product.price.toLocaleString()}</p>
-    
-    {/* Metadata Section: Location, Date, and ID */}
-    <div className="mt-3">
-      <div className="flex items-center gap-1.5 text-sm text-gray-400 dark:text-gray-500">
-        <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M15 10.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
-          <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1 1 15 0Z" />
-        </svg>
-        {product.location} · Posted {product.date}
-      </div>
-      <p className="text-[10px] text-gray-400 dark:text-gray-600 font-mono mt-1 select-all uppercase tracking-wider">
-        Ref ID: {product.id.slice(0, 8)}
-      </p>
-    </div>
-  </div>
+            {/* Main info card */}
+            <div className="bg-white dark:bg-gray-900 sm:rounded-xl px-4 py-3.5 border-b sm:border border-gray-100 dark:border-gray-800">
+              <div className="flex items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
+                <span className="flex items-center gap-1 truncate">
+                  <svg className="w-3.5 h-3.5 flex-shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M15 10.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1 1 15 0Z" />
+                  </svg>
+                  {product.location}{product.date ? `, ${product.date}` : ''}
+                </span>
+                {boosted && (
+                  <span className="flex-shrink-0 bg-[#FFF4E4] text-[#C77700] text-[11px] font-semibold px-2 py-0.5 rounded">Promoted</span>
+                )}
+              </div>
 
-  <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 p-5">
-    <h2 className="text-base font-bold text-gray-800 dark:text-gray-200 mb-3">Description</h2>
-    <p className="text-gray-600 dark:text-gray-400 text-sm leading-relaxed whitespace-pre-wrap">{product.description}</p>
-  </div>
-</div>
+              <h1 className="mt-2 text-[19px] sm:text-2xl font-bold text-gray-900 dark:text-white leading-snug">
+                {product.title}
+              </h1>
 
-          {/* Right: actions + seller */}
-          <div className="space-y-4">
-            <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 p-5 md:sticky md:top-24">
-              <div className="space-y-2.5">
-              
-                <SizePicker
-  category={product.category}
-  selectedSize={selectedSize}
-  onChange={(s) => { setSelectedSize(s); setSizeError(false); }}
-  error={sizeError}
-/>
+              <div className="mt-2.5 flex items-baseline gap-2 flex-wrap">
+                <p className="text-[22px] sm:text-[26px] font-extrabold text-[#4338CA] leading-none">
+                  ₦ {product.price.toLocaleString()}
+                </p>
+                <span className="text-xs text-gray-400 dark:text-gray-500">Negotiable</span>
+              </div>
 
-                {/* Buy Now */}
-                {!isOwnListing && (
+              {/* Primary pair of actions */}
+              {!isOwnListing ? (
+                <div className="mt-4 grid grid-cols-2 gap-2.5">
                   <button
-                    onClick={handleBuyNow}
-                    className="w-full flex items-center justify-center gap-2 bg-green-500 hover:bg-green-600 active:bg-green-700 text-white font-bold py-3 rounded-xl transition-colors shadow-md shadow-green-200 dark:shadow-green-900/30 text-sm"
+                    onClick={() => onMessageSeller(product)}
+                    className="h-11 flex items-center justify-center gap-1.5 rounded-lg border border-[#4338CA] bg-white dark:bg-gray-900 text-[#4338CA] font-semibold text-sm hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition-colors"
                   >
                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 3h1.386c.51 0 .955.343 1.087.835l.383 1.437M7.5 14.25a3 3 0 0 0-3 3h15.75m-12.75-3h11.218c1.121-2.3 2.1-4.684 2.875-7.16a60.077 60.077 0 0 0-16.836-1.84M7.5 14.25 5.106 5.272M6 20.25a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Zm12.75 0a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Z" />
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 12.76c0 1.6 1.123 2.994 2.707 3.227 1.087.16 2.185.283 3.293.369V21l4.076-4.076a1.526 1.526 0 0 1 1.037-.443 48.282 48.282 0 0 0 5.68-.494c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0 0 12 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018Z" />
                     </svg>
-                    Buy Now · ₦{product.price.toLocaleString()}
+                    Message seller
                   </button>
-                )}
+                  <button
+                    onClick={handleBuyNow}
+                    className="h-11 flex items-center justify-center gap-1.5 rounded-lg bg-[#4338CA] hover:bg-[#3730A3] active:bg-[#312E81] text-white font-bold text-sm transition-colors shadow-sm shadow-indigo-200 dark:shadow-none"
+                  >
+                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" />
+                    </svg>
+                    Buy with Safe Deal
+                  </button>
+                </div>
+              ) : (
+                <div className="mt-4 flex items-center gap-2 bg-[#F5F7FF] dark:bg-indigo-900/10 border border-indigo-100 dark:border-indigo-800/40 rounded-lg px-3 py-2.5 text-xs text-gray-600 dark:text-gray-300">
+                  <svg className="w-4 h-4 text-[#4338CA] flex-shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M11.25 11.25l.041-.02a.75.75 0 0 1 1.063.852l-.708 2.836a.75.75 0 0 0 1.063.853l.041-.021M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9-3.75h.008v.008H12V8.25Z" /></svg>
+                  This is your listing. Manage it from your profile.
+                </div>
+              )}
 
-                {/* Message on App */}
+              {/* Safe Deal trust strip */}
+              {!isOwnListing && (
                 <button
-                  onClick={() => onMessageSeller(product)}
-                  className="w-full flex items-center justify-center gap-2 bg-green-500 hover:bg-green-600 active:bg-green-700 text-white font-bold py-3 rounded-xl transition-colors shadow-md shadow-green-200 dark:shadow-green-900/30 text-sm"
+                  type="button"
+                  onClick={() => (onViewOrders ? onViewOrders() : handleBuyNow())}
+                  className="mt-2.5 w-full flex items-center gap-2 text-left text-[11px] text-gray-500 dark:text-gray-400 hover:text-[#4338CA] transition-colors"
                 >
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M21.75 6.75v10.5a2.25 2.25 0 0 1-2.25 2.25h-15a2.25 2.25 0 0 1-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0 0 19.5 4.5h-15a2.25 2.25 0 0 0-2.25 2.25m19.5 0v.243a2.25 2.25 0 0 1-1.07 1.916l-7.5 4.615a2.25 2.25 0 0 1-2.36 0L3.32 8.91a2.25 2.25 0 0 1-1.07-1.916V6.75" />
-                  </svg>
-                  Message on App
+                  <svg className="w-3.5 h-3.5 text-[#4338CA] flex-shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" /></svg>
+                  <span>Protected by <b className="text-gray-700 dark:text-gray-200">Safe Deal</b> — payment held until delivery. <span className="text-[#4338CA] font-semibold">How it works</span></span>
                 </button>
+              )}
 
-                {/* Add to Cart — only for allowed categories */}
-                {/* Add to Cart — only for allowed categories */}
-{canAddToCart && (
-  <button
-    onClick={() => {
-      if (needsSize && !selectedSize) { setSizeError(true); return; }
-      onAddToCart(product, selectedSize ?? undefined);
-    }}
-    className="w-full flex items-center justify-center gap-2 bg-green-100 dark:bg-green-900/30 hover:bg-green-200 dark:hover:bg-green-900/50 text-green-700 dark:text-green-300 font-bold py-3 rounded-xl transition-colors text-sm border border-green-200 dark:border-green-800"
-  >
-    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 3h1.386c.51 0 .955.343 1.087.835l.383 1.437M7.5 14.25a3 3 0 0 0-3 3h15.75m-12.75-3h11.218c1.121-2.3 2.1-4.684 2.875-7.16a60.077 60.077 0 0 0-16.836-1.84M7.5 14.25 5.106 5.272M6 20.25a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Zm12.75 0a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Z" />
-    </svg>
-    {cartItemCount > 0 ? `In Cart (${cartItemCount}) — Add More` : 'Add to Cart'}
-  </button>
-)}
-
-                {/* WhatsApp — admin only */}
-                {hasPhone && (
+              {/* Admin-only contact channels */}
+              {hasPhone && (
+                <div className="mt-2.5 grid grid-cols-2 gap-2.5">
                   <a
                     href={`https://wa.me/${waPhone}?text=${whatsappMessage}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="w-full flex items-center justify-center gap-2 bg-[#25D366] hover:bg-[#1ebe5d] active:bg-[#19a852] text-white font-bold py-3 rounded-xl transition-colors shadow-md shadow-green-200 dark:shadow-green-900/30 text-sm"
+                    className="h-10 flex items-center justify-center gap-2 bg-[#25D366] hover:bg-[#1ebe5d] text-white font-semibold text-[13px] rounded-lg transition-colors"
                   >
                     <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
                       <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 0 1-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 0 1-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 0 1 2.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0 0 12.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413Z" />
                     </svg>
-                    WhatsApp Seller
+                    WhatsApp
                   </a>
-                )}
-
-                {/* Call — admin only */}
-                {hasPhone && (
                   <a
                     href={`tel:${dialPhone}`}
-                    className="w-full flex items-center justify-center gap-2 bg-blue-500 hover:bg-blue-600 active:bg-blue-700 text-white font-bold py-3 rounded-xl transition-colors shadow-md shadow-blue-200 dark:shadow-blue-900/30 text-sm"
+                    className="h-10 flex items-center justify-center gap-2 bg-blue-500 hover:bg-blue-600 text-white font-semibold text-[13px] rounded-lg transition-colors"
                   >
-                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 0 0 2.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 0 1-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 0 0-1.091-.852H4.5A2.25 2.25 0 0 0 2.25 4.5v2.25Z" />
-                    </svg>
-                    Call Seller
+                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 0 0 2.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 0 1-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 0 0-1.091-.852H4.5A2.25 2.25 0 0 0 2.25 4.5v2.25Z" /></svg>
+                    Call seller
                   </a>
-                )}
-
-                {/* Save */}
-                <button
-                  onClick={onToggleSave}
-                  className={`w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border text-sm font-semibold transition-all ${
-                    isSaved
-                      ? 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800 text-green-500'
-                      : 'bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400 hover:border-green-200 hover:text-green-500'
-                  }`}
-                >
-                  <svg viewBox="0 0 24 24" strokeWidth={2} className="w-4 h-4" fill={isSaved ? 'currentColor' : 'none'} stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12Z" />
-                  </svg>
-                  {isSaved ? 'Saved' : 'Save listing'}
-                </button>
-              </div>
-
-              {/* Seller info — phone only for admins */}
-              {seller && (
-                <div className="mt-5 pt-5 border-t border-gray-100 dark:border-gray-800">
-                  <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">Seller</p>
-                  <div className="flex items-center gap-3">
-                    <img
-                      src={seller.profilePicture}
-                      alt={seller.name}
-                      className="w-12 h-12 rounded-xl object-cover ring-2 ring-green-50 dark:ring-green-900/20 flex-shrink-0"
-                    />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1 flex-wrap">
-                        <p className="font-bold text-gray-900 dark:text-white text-sm">{seller.name}</p>
-                        {seller.isVerified && <VerifiedBadge />}
-                        {isActiveBoosted(seller) && <BoostedBadge />}
-                      </div>
-                      {hasPhone && (
-                        <p className="text-xs text-gray-400 mt-0.5 flex items-center gap-1">
-                          <svg className="w-3 h-3 flex-shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 0 0 2.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 0 1-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 0 0-1.091-.852H4.5A2.25 2.25 0 0 0 2.25 4.5v2.25Z" />
-                          </svg>
-                          {rawPhone}
-                        </p>
-                      )}
-                    </div>
-                  </div>
                 </div>
               )}
             </div>
+
+            {/* Spec chips */}
+            {specPairs.length > 0 && (
+              <div className="bg-white dark:bg-gray-900 sm:rounded-xl px-4 py-3.5 border-b sm:border border-gray-100 dark:border-gray-800">
+                <h2 className="text-[15px] font-bold text-gray-900 dark:text-white mb-2.5">Details</h2>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {specPairs.map(pair => (
+                    <div key={pair.label} className="bg-[#F6F4EF] dark:bg-gray-800/60 rounded-lg px-2.5 py-2 min-w-0">
+                      <p className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide truncate">{pair.label}</p>
+                      <p className="text-[13px] font-medium text-gray-800 dark:text-gray-200 mt-0.5 break-words">{pair.value}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Description */}
+            <div className="bg-white dark:bg-gray-900 sm:rounded-xl px-4 py-3.5 border-b sm:border border-gray-100 dark:border-gray-800">
+              <h2 className="text-[15px] font-bold text-gray-900 dark:text-white mb-2">Description</h2>
+              <p className={`text-gray-600 dark:text-gray-300 text-[13.5px] leading-relaxed whitespace-pre-wrap ${!descExpanded && longDescription ? 'line-clamp-6' : ''}`}>
+                {product.description}
+              </p>
+              {longDescription && (
+                <button
+                  onClick={() => setDescExpanded(v => !v)}
+                  className="mt-1.5 text-[13px] font-semibold text-[#4338CA] hover:underline"
+                >
+                  {descExpanded ? 'Show less' : 'Show more'}
+                </button>
+              )}
+              <p className="mt-3 text-[10px] text-gray-400 dark:text-gray-600 font-mono select-all uppercase tracking-wider">
+                Ref ID: {product.id.slice(0, 8)}
+              </p>
+            </div>
+
+            {/* Safety tips */}
+            <div className="bg-white dark:bg-gray-900 sm:rounded-xl px-4 py-3.5 border-b sm:border border-gray-100 dark:border-gray-800">
+              <h2 className="text-[15px] font-bold text-gray-900 dark:text-white mb-2.5">Safety tips</h2>
+              <ul className="space-y-2">
+                {SAFETY_TIPS.map(tip => (
+                  <li key={tip} className="flex items-start gap-2 text-[13px] text-gray-600 dark:text-gray-300">
+                    <svg className="w-4 h-4 text-[#4338CA] flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" strokeWidth={2.4} stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" />
+                    </svg>
+                    {tip}
+                  </li>
+                ))}
+              </ul>
+              <div className="mt-3 pt-3 border-t border-gray-50 dark:border-gray-800 flex justify-end">
+                <button
+                  onClick={handleReport}
+                  disabled={reported}
+                  className={`text-xs font-semibold ${reported ? 'text-gray-400' : 'text-gray-500 hover:text-red-500'} transition-colors`}
+                >
+                  {reported ? '✓ Report submitted' : 'Report abuse'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* ── RIGHT COLUMN: seller ── */}
+          <div className="space-y-2.5 sm:space-y-4">
+            {seller && (
+              <div className="bg-white dark:bg-gray-900 md:sticky md:top-24 sm:rounded-xl px-4 py-4 border-b sm:border border-gray-100 dark:border-gray-800">
+                <div className="flex items-center gap-3">
+                  <img
+                    src={seller.profilePicture}
+                    alt={seller.name}
+                    className="w-14 h-14 rounded-full object-cover ring-2 ring-indigo-50 dark:ring-indigo-900/20 flex-shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1">
+                      <p className="font-bold text-gray-900 dark:text-white text-[15px] truncate">{seller.name}</p>
+                      {seller.isVerified && <VerifiedBadge className="w-4 h-4" />}
+                    </div>
+                    <p className="text-xs text-gray-400 truncate">@{seller.username}</p>
+                    <button
+                      onClick={onToggleSave}
+                      className={`mt-1.5 inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-lg border transition-colors ${
+                        isSaved
+                          ? 'bg-indigo-50 dark:bg-indigo-900/20 border-indigo-200 dark:border-indigo-800 text-[#4338CA]'
+                          : 'bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-[#4338CA] hover:text-[#4338CA]'
+                      }`}
+                    >
+                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" strokeWidth={2} fill={isSaved ? 'currentColor' : 'none'} stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12Z" />
+                      </svg>
+                      {isSaved ? 'Saved' : 'Save item'}
+                    </button>
+                  </div>
+                </div>
+
+                {seller.bio && (
+                  <p className="mt-3 text-[13px] text-gray-600 dark:text-gray-300 leading-relaxed">{seller.bio}</p>
+                )}
+
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  <span className="inline-flex items-center gap-1 bg-[#F6F4EF] dark:bg-gray-800 text-gray-600 dark:text-gray-300 text-[11px] font-medium px-2 py-1 rounded-md">
+                    <svg className="w-3.5 h-3.5 text-gray-400" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M13.5 21v-7.5a.75.75 0 0 1 .75-.75h3a.75.75 0 0 1 .75.75V21m-4.5 0H2.36m11.14 0H18m0 0h3.64m-1.39 0V9.349M3.75 21V9.349m0 0a3.001 3.001 0 0 0 3.75-.615A2.993 2.993 0 0 0 9.75 9.75c.896 0 1.7-.393 2.25-1.016a2.993 2.993 0 0 0 2.25 1.016c.896 0 1.7-.393 2.25-1.015a3.001 3.001 0 0 0 3.75.614m-16.5 0a3.004 3.004 0 0 1-.621-4.72l1.189-1.19A1.5 1.5 0 0 1 5.378 3h13.243a1.5 1.5 0 0 1 1.06.44l1.19 1.189a3 3 0 0 1-.621 4.72M6.75 18h3.75a.75.75 0 0 0 .75-.75V13.5a.75.75 0 0 0-.75-.75H6.75a.75.75 0 0 0-.75.75v3.75c0 .414.336.75.75.75Z" /></svg>
+                    {sellerProductCount} listing{sellerProductCount === 1 ? '' : 's'}
+                  </span>
+                  {seller.isVerified && (
+                    <span className="inline-flex items-center gap-1 bg-[#EEF2FF] dark:bg-indigo-900/20 text-[#4338CA] text-[11px] font-semibold px-2 py-1 rounded-md">
+                      <VerifiedBadge className="w-3.5 h-3.5" />
+                      Verified ID
+                    </span>
+                  )}
+                  {boosted && (
+                    <span className="inline-flex items-center gap-1 bg-[#FFF4E4] text-[#C77700] text-[11px] font-semibold px-2 py-1 rounded-md">
+                      ★ Featured seller
+                    </span>
+                  )}
+                </div>
+
+                {onVisitStore && (
+                  <button
+                    onClick={() => onVisitStore(seller)}
+                    className="mt-3 w-full h-10 flex items-center justify-center gap-2 rounded-xl bg-[#4338CA] hover:bg-[#3730A3] text-white text-[13px] font-bold transition-colors"
+                  >
+                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 21v-7.5a.75.75 0 0 1 .75-.75h3a.75.75 0 0 1 .75.75V21m-4.5 0H2.36m11.14 0H18m0 0h3.64m-1.39 0V9.349M3.75 21V9.349m0 0a3.001 3.001 0 0 0 3.75-.615A2.993 2.993 0 0 0 9.75 9.75c.896 0 1.7-.393 2.25-1.016a2.993 2.993 0 0 0 2.25 1.016c.896 0 1.7-.393 2.25-1.015a3.001 3.001 0 0 0 3.75.614m-16.5 0a3.004 3.004 0 0 1-.621-4.72l1.189-1.19A1.5 1.5 0 0 1 5.378 3h13.243a1.5 1.5 0 0 1 1.06.44l1.19 1.189a3 3 0 0 1-.621 4.72M6.75 18h3.75a.75.75 0 0 0 .75-.75V13.5a.75.75 0 0 0-.75-.75H6.75a.75.75 0 0 0-.75.75v3.75c0 .414.336.75.75.75Z" />
+                    </svg>
+                    Visit store
+                  </button>
+                )}
+
+                {hasPhone && (
+                  <p className="mt-3 text-xs text-gray-500 flex items-center gap-1.5">
+                    <svg className="w-3.5 h-3.5 flex-shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 0 0 2.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 0 1-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 0 0-1.091-.852H4.5A2.25 2.25 0 0 0 2.25 4.5v2.25Z" /></svg>
+                    {rawPhone}
+                  </p>
+                )}
+
+                {isOwnListing && (
+                  <div className="mt-3 pt-3 border-t border-gray-50 dark:border-gray-800 text-[11px] text-gray-400">
+                    Posted {product.date || 'recently'} · {product.location}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -364,7 +509,7 @@ const needsSize = !!SIZE_CATEGORIES[product.category];
         </div>
       )}
 
-      {/* Payment Modal */}
+      {/* Payment Modal (Safe Deal checkout) */}
       {currentUser && (
         <PaymentModal
           isOpen={isPaymentModalOpen}
@@ -376,6 +521,7 @@ const needsSize = !!SIZE_CATEGORIES[product.category];
             onPaymentSuccess?.(reference);
           }}
           onSaveBuyerDetails={onSaveBuyerDetails}
+          onViewOrders={onViewOrders}
         />
       )}
     </div>

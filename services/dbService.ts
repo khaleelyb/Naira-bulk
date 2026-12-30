@@ -1,4 +1,5 @@
 import { supabase } from './supabase_client';
+import type { OrderStatus } from '../utils/orderStatus';
 import { Product, User, MessageThread, Message, Theme } from '../types';
 
 // ── Theme ─────────────────────────────────────────────────────────────────────
@@ -30,9 +31,11 @@ const rowToUser = (u: any): User => ({
     isBoosted: u.is_boosted ?? false,
     boostedUntil: u.boosted_until ?? null,
     isApprovedSeller: u.is_approved_seller ?? false,
+    isAdmin: u.is_admin === true ? true : undefined,
     email: u.email ?? undefined,
     address: u.address ?? undefined,
-    pin: u.pin ?? null,
+    telegramId: u.telegram_id ?? undefined,
+    telegramUsername: u.telegram_username ?? undefined,
 });
 
 // ── Users ─────────────────────────────────────────────────────────────────────
@@ -127,6 +130,7 @@ export const updateProduct = async (productId: string, updates: Partial<Product>
             description: updates.description,
         };
         if (updates.images) payload.image = JSON.stringify(updates.images);
+        if (updates.location) payload.location = updates.location;
         const { error } = await supabase.from('products').update(payload).eq('id', productId);
         if (error) throw error;
         return true;
@@ -221,7 +225,7 @@ export interface Order {
   productTitle: string;
   amount: number;
   currency: string;
-  status: 'pending' | 'processing' | 'success' | 'failed' | 'shipped' | 'delivered';
+  status: OrderStatus;
   korapayReference: string | null;
   buyerEmail: string | null;
   buyerName: string | null;
@@ -262,33 +266,19 @@ export const getOrders = async (): Promise<Order[]> => {
 
 export const updateOrderStatus = async (
   orderId: string,
-  status: Order['status']
+  status: Order['status'],
+  expectedStatus?: Order['status']
 ): Promise<boolean> => {
   try {
-    const { error } = await supabase
+    let query = supabase
       .from('orders')
-      .update({ status })
+      .update({ status, updated_at: new Date().toISOString() })
       .eq('id', orderId);
+    if (expectedStatus) query = query.eq('status', expectedStatus);
+    const { data, error } = await query.select('id');
     if (error) throw error;
-    return true;
+    return Array.isArray(data) && data.length > 0;
   } catch (e) { console.error('updateOrderStatus:', e); return false; }
-};
-
-// ── PIN ───────────────────────────────────────────────────────────────────────
-export const setUserPin = async (userId: string, pin: string): Promise<boolean> => {
-  try {
-    const { error } = await supabase.from('users').update({ pin }).eq('id', userId);
-    if (error) throw error;
-    return true;
-  } catch (e) { console.error('setUserPin:', e); return false; }
-};
-
-export const getUserPinByUsername = async (username: string): Promise<{ id: string; pin: string | null } | null> => {
-  try {
-    const { data, error } = await supabase.from('users').select('id, pin').eq('username', username).single();
-    if (error) throw error;
-    return data ? { id: data.id, pin: data.pin ?? null } : null;
-  } catch (e) { console.error('getUserPinByUsername:', e); return null; }
 };
 
 // ── Password ──────────────────────────────────────────────────────────────────

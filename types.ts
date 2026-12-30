@@ -24,7 +24,9 @@ export interface User {
   isApprovedSeller?: boolean;
   email?: string;
   address?: string;
-  pin?: string | null;
+  /** Set for accounts created/signed in through the Telegram Mini App. */
+  telegramId?: number;
+  telegramUsername?: string;
 }
 
 export type Theme = 'light' | 'dark' | 'system';
@@ -36,12 +38,6 @@ export interface Message {
   timestamp: number;
 }
 
-export interface CartItem {
-  product: Product;
-  quantity: number;
-  selectedSize?: string;
-}
-
 export interface MessageThread {
   id: string;
   productId: string;
@@ -51,4 +47,12 @@ export interface MessageThread {
   lastMessageTimestamp: number;
 }
 
-export type Page = 'home' | 'saved' | 'messages' | 'profile' | 'edit-profile' | 'admin' | 'cart' | 'seller-orders';
+export type Page =
+  | 'home'
+  | 'saved'
+  | 'messages'
+  | 'profile'
+  | 'edit-profile'
+  | 'admin'
+  | 'seller-orders'
+  | 'orders';

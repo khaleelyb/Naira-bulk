@@ -4,8 +4,8 @@
   "description": "Buy and sell anything in Nigeria. Nationwide delivery.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f9fafb",
-  "theme_color": "#16a34a",
+  "background_color": "#f4f2ed",
+  "theme_color": "#0f172a",
   "orientation": "portrait",
   "icons": [
     {

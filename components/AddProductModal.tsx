@@ -1,18 +1,25 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Product } from '../types';
-import { CATEGORIES } from '../constants';
-import { Icon } from './Icon';
+import { CATEGORIES, NIGERIA_STATES } from '../constants';
 import { compressImage } from '../utils/imageUtils';
 
 interface AddProductModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onAddProduct: (productData: Omit<Product, 'id' | 'sellerId' | 'location' | 'date'>) => void;
+  onAddProduct: (productData: Omit<Product, 'id' | 'sellerId' | 'date'>) => void;
   onUpdateProduct: (productData: Product) => void;
   productToEdit: Product | null;
+  /** Data decoded from a shared `?import=` URL, used to pre-fill a new ad. */
+  initialData?: {
+    title?: string;
+    price?: number | string;
+    description?: string;
+    images?: string[];
+    image?: string;
+    category?: string;
+  } | null;
 }
 
-type Mode = 'select-method' | 'form';
 
 // ── Category-specific spec templates ─────────────────────────────────────────
 interface SpecChips {
@@ -202,7 +209,7 @@ const ChipGroup: React.FC<{
           key={val}
           type="button"
           onClick={() => onSelect(val)}
-          className="text-xs font-medium px-2.5 py-1 rounded-lg bg-green-50 dark:bg-green-900/20 text-green-600 dark:text-green-400 border border-green-100 dark:border-green-800/50 hover:bg-green-100 dark:hover:bg-green-900/40 hover:border-green-300 active:scale-95 transition-all duration-150"
+          className="text-xs font-medium px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-900/20 text-indigo-600 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-800/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/40 hover:border-indigo-300 active:scale-95 transition-all duration-150"
         >
           {val}
         </button>
@@ -259,26 +266,29 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   onAddProduct,
   onUpdateProduct,
   productToEdit,
+  initialData,
 }) => {
-  const [mode, setMode] = useState<Mode>('select-method');
+  const MAX_IMAGES = 5;
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState(() => {
     const saved = localStorage.getItem('kano-last-category');
     return saved && CATEGORIES.includes(saved) ? saved : CATEGORIES[0];
   });
   const [price, setPrice] = useState('');
+  const [location, setLocation] = useState('Nationwide');
   const [description, setDescription] = useState('');
   const [images, setImages] = useState<string[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [showChips, setShowChips] = useState(true);
+  const [error, setError] = useState('');
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
 
-  const cameraInputRef = useRef<HTMLInputElement>(null);
-  const uploadInputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const descriptionRef = useRef<HTMLTextAreaElement>(null);
 
   const isEditMode = !!productToEdit;
   const templateData = CATEGORY_TEMPLATES[category];
-  const hasChips = templateData && (
+  const hasChips = !!templateData && !!(
     templateData.chips.condition ||
     templateData.chips.ram ||
     templateData.chips.storage ||
@@ -286,40 +296,57 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
     templateData.chips.extra?.length
   );
 
-  // ── When category changes, auto-fill description template (new ads only) ──
+  // Auto-fill description template when category changes (new listings only)
   useEffect(() => {
-    if (!isEditMode && mode === 'form') {
+    if (!isEditMode) {
       const tmpl = CATEGORY_TEMPLATES[category];
       if (tmpl) {
-        // Only replace if description is empty or was a template (not custom text)
         const currentLines = description.split('\n');
+        // Only treat the description as "still a template" when every non-empty
+        // line is a blank `Label:` placeholder (no value typed / imported).
         const looksLikeTemplate = currentLines.every(
-          l => l === '' || l.includes(': ') || l.endsWith(':')
+          l => l.trim() === '' || /^[^:\n]+:\s*$/.test(l)
         );
-        if (!description || looksLikeTemplate) {
-          setDescription(tmpl.template);
-        }
+        if (!description.trim() || looksLikeTemplate) setDescription(tmpl.template);
       }
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [category, mode]);
+  }, [category, isEditMode]);
 
   useEffect(() => {
     if (isOpen) {
       if (productToEdit) {
-        setMode('form');
         setTitle(productToEdit.title);
         setCategory(productToEdit.category);
         setPrice(String(productToEdit.price));
+        setLocation(productToEdit.location || 'Nationwide');
         setDescription(productToEdit.description);
         setImages(productToEdit.images || []);
+        setError('');
+      } else if (initialData) {
+        resetForm();
+        const impCat = initialData.category && CATEGORIES.includes(initialData.category)
+          ? initialData.category
+          : null;
+        if (impCat) setCategory(impCat);
+        if (initialData.title) setTitle(String(initialData.title));
+        if (initialData.price !== undefined && initialData.price !== null && initialData.price !== '') {
+          setPrice(String(initialData.price).replace(/[^\d.]/g, ''));
+        }
+        if (initialData.description) {
+          setDescription(String(initialData.description));
+        } else if (impCat) {
+          setDescription(CATEGORY_TEMPLATES[impCat]?.template || '');
+        }
+        const impImages = Array.isArray(initialData.images)
+          ? initialData.images.filter(Boolean)
+          : initialData.image ? [initialData.image] : [];
+        if (impImages.length > 0) setImages(impImages.slice(0, MAX_IMAGES));
+        setError('');
       } else {
-        setMode('select-method');
         resetForm();
       }
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, productToEdit]);
+  }, [isOpen, productToEdit, initialData]);
 
   const resetForm = () => {
     const savedCategory = localStorage.getItem('kano-last-category');
@@ -327,63 +354,77 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
     setTitle('');
     setCategory(cat);
     setPrice('');
+    setLocation('Nationwide');
     setDescription(CATEGORY_TEMPLATES[cat]?.template || '');
     setImages([]);
     setIsProcessing(false);
     setShowChips(true);
+    setError('');
   };
 
-  const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      if (images.length >= 3) {
-        alert('You can only upload up to 3 images.');
-        return;
+  const handleFiles = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    const remaining = MAX_IMAGES - images.length;
+    if (remaining <= 0) {
+      setError('You can upload up to ' + MAX_IMAGES + ' photos.');
+      return;
+    }
+    try {
+      setIsProcessing(true);
+      setError('');
+      const compressed: string[] = [];
+      for (const file of files.slice(0, remaining)) {
+        try {
+          compressed.push(await compressImage(file));
+        } catch (err) {
+          console.error('Image error:', err);
+        }
       }
-      try {
-        setIsProcessing(true);
-        const compressedBase64 = await compressImage(file);
-        setImages(prev => [...prev, compressedBase64]);
-        setMode('form');
-      } catch (error) {
-        console.error('Error processing image:', error);
-        alert('Error processing image. Please try another one.');
-      } finally {
-        setIsProcessing(false);
-        if (cameraInputRef.current) cameraInputRef.current.value = '';
-        if (uploadInputRef.current) uploadInputRef.current.value = '';
-      }
+      if (compressed.length > 0) setImages(prev => [...prev, ...compressed].slice(0, MAX_IMAGES));
+      if (files.length > remaining) setError('Only the first ' + MAX_IMAGES + ' photos were added.');
+    } finally {
+      setIsProcessing(false);
+      if (inputRef.current) inputRef.current.value = '';
     }
   };
 
-  const removeImage = (index: number) => {
-    setImages(prev => prev.filter((_, i) => i !== index));
+  const removeImage = (index: number) => setImages(prev => prev.filter((_, i) => i !== index));
+
+  const moveImage = (from: number, to: number) => {
+    if (to < 0 || to >= images.length || from === to) return;
+    setImages(prev => {
+      const copy = [...prev];
+      const [item] = copy.splice(from, 1);
+      copy.splice(to, 0, item);
+      return copy;
+    });
   };
 
   const handleClose = () => {
     resetForm();
-    setMode('select-method');
     onClose();
   };
 
-  // ── Chip tap handler ───────────────────────────────────────────────────────
   const handleChipSelect = (chipValue: string, fieldLabel: string) => {
     setDescription(prev => insertIntoDescription(prev, chipValue, fieldLabel));
-    // Brief focus back to textarea
     setTimeout(() => descriptionRef.current?.focus(), 50);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title || !price || !category || !description || images.length === 0) {
-      alert('Please fill all fields and provide at least one image.');
-      return;
-    }
+    if (!title.trim()) { setError('Please enter a title for your listing.'); return; }
+    if (!category) { setError('Please choose a category.'); return; }
+    if (images.length === 0) { setError('Please add at least one photo.'); return; }
+    if (!price || Number(price) <= 0) { setError('Please enter a valid price.'); return; }
+    if (!description.trim()) { setError('Please add a description.'); return; }
+    if (!location) { setError('Please select a location.'); return; }
+    setError('');
     localStorage.setItem('kano-last-category', category);
     if (isEditMode) {
-      onUpdateProduct({ ...productToEdit, title, category, price: Number(price), description, images });
+      onUpdateProduct({ ...productToEdit, title: title.trim(), category, price: Number(price), description, images, location });
     } else {
-      onAddProduct({ title, category, price: Number(price), description, images });
+      onAddProduct({ title: title.trim(), category, price: Number(price), description, images, location });
     }
     handleClose();
   };
@@ -391,283 +432,222 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 dark:bg-opacity-70 z-50 flex justify-center items-center p-4">
-      <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto">
-        <div className="p-6 relative">
-          <button
-            onClick={handleClose}
-            className="absolute top-4 right-4 text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200"
-          >
-            <Icon name="close" className="w-6 h-6" />
+    <div className="fixed inset-0 z-[60] bg-white dark:bg-gray-950 overflow-y-auto" style={{ fontFamily: "'Plus Jakarta Sans', 'Segoe UI', sans-serif" }}>
+      <div className="max-w-2xl mx-auto min-h-full flex flex-col">
+        {/* Top bar */}
+        <div className="sticky top-0 z-10 bg-white dark:bg-gray-950 flex items-center h-14 px-3 border-b border-gray-100 dark:border-gray-800">
+          <button type="button" onClick={handleClose} className="w-10 h-10 flex items-center justify-center -ml-1 text-[#4338CA]" aria-label="Back">
+            <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" strokeWidth={2.2} stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5" />
+            </svg>
           </button>
+          <h1 className="text-[#4338CA] font-semibold text-[17px] flex-1">{isEditMode ? 'Edit listing' : 'List an item'}</h1>
+          <button type="button" onClick={handleClose} className="text-xs font-medium text-[#4338CA] px-2 py-1">Clear</button>
+        </div>
 
-          <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-200 mb-6">
-            {isEditMode ? 'Edit Your Ad' : 'Post a New Ad'}
-          </h2>
+        <form onSubmit={handleSubmit} className="flex-1">
+          <div className="h-2 bg-[#F4F2ED] dark:bg-gray-900" />
 
-          {/* ── SELECT METHOD ── */}
-          {mode === 'select-method' ? (
-            <div className="py-8">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <button
-                  onClick={() => cameraInputRef.current?.click()}
-                  disabled={isProcessing}
-                  className="flex flex-col items-center justify-center p-8 border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-xl hover:bg-green-50 dark:hover:bg-gray-700 transition-colors group disabled:opacity-50"
-                >
-                  <div className="w-16 h-16 bg-green-100 dark:bg-green-900/30 rounded-full flex items-center justify-center mb-4 text-green-600 group-hover:scale-110 transition-transform">
-                    <Icon name="camera" className="w-8 h-8" />
-                  </div>
-                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Take a Photo</h3>
-                  <p className="text-sm text-gray-500 dark:text-gray-400 text-center mt-2">Use your camera to capture the product</p>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    className="hidden"
-                    ref={cameraInputRef}
-                    onChange={handleImageChange}
-                  />
-                </button>
-
-                <button
-                  onClick={() => uploadInputRef.current?.click()}
-                  disabled={isProcessing}
-                  className="flex flex-col items-center justify-center p-8 border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-xl hover:bg-blue-50 dark:hover:bg-gray-700 transition-colors group disabled:opacity-50"
-                >
-                  <div className="w-16 h-16 bg-blue-100 dark:bg-blue-900/30 rounded-full flex items-center justify-center mb-4 text-blue-600 group-hover:scale-110 transition-transform">
-                    <Icon name="image" className="w-8 h-8" />
-                  </div>
-                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Upload from Gallery</h3>
-                  <p className="text-sm text-gray-500 dark:text-gray-400 text-center mt-2">Choose an existing photo from your device</p>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    ref={uploadInputRef}
-                    onChange={handleImageChange}
-                  />
-                </button>
-              </div>
-
-              {images.length > 0 && (
-                <div className="mt-6 flex justify-center">
-                  <button
-                    onClick={() => setMode('form')}
-                    className="text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200 underline"
-                  >
-                    Cancel adding photo
-                  </button>
-                </div>
-              )}
+          {/* Title + Category */}
+          <div className="px-4 py-3 space-y-3 bg-white dark:bg-gray-950">
+            <div>
+              <p className="text-right text-xs text-gray-400 mb-1">{title.length} / 70</p>
+              <input
+                type="text"
+                value={title}
+                maxLength={70}
+                onChange={e => { setTitle(e.target.value); setError(''); }}
+                placeholder="Title*"
+                className="w-full h-12 px-4 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 text-[15px] placeholder-gray-500 focus:outline-none focus:border-[#4338CA] focus:ring-1 focus:ring-[#4338CA]"
+                required
+              />
             </div>
-          ) : (
-            /* ── FORM ── */
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="relative">
+              <select
+                value={category}
+                onChange={e => setCategory(e.target.value)}
+                aria-label="Category"
+                className="w-full h-12 px-4 pr-10 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 text-[15px] appearance-none focus:outline-none focus:border-[#4338CA] focus:ring-1 focus:ring-[#4338CA]"
+              >
+                {CATEGORIES.map(cat => <option key={cat} value={cat}>{cat}</option>)}
+              </select>
+              <svg className="w-5 h-5 text-gray-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
+              </svg>
+            </div>
+          </div>
 
-              {/* Images */}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  Product Images ({images.length}/3)
-                </label>
-                <div className="grid grid-cols-3 gap-4 mb-4">
-                  {images.map((img, index) => (
-                    <div key={index} className="relative aspect-square rounded-xl overflow-hidden border border-gray-200 dark:border-gray-700">
-                      <img src={img} alt={`Product ${index + 1}`} className="w-full h-full object-cover" />
-                      <button
-                        type="button"
-                        onClick={() => removeImage(index)}
-                        className="absolute top-1 right-1 bg-red-500 text-white rounded-full p-1 shadow-md hover:bg-red-600"
-                      >
-                        <Icon name="close" className="w-3 h-3" />
-                      </button>
-                    </div>
-                  ))}
-                  {images.length < 3 && (
-                    <div
-                      className="aspect-square rounded-xl border-2 border-dashed border-gray-300 dark:border-gray-600 flex flex-col items-center justify-center text-gray-400 hover:text-green-500 hover:border-green-500 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors cursor-pointer"
-                      onClick={() => setMode('select-method')}
-                    >
-                      {isProcessing ? (
-                        <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-green-600" />
-                      ) : (
-                        <>
-                          <Icon name="plus" className="w-6 h-6 mb-1" />
-                          <span className="text-xs">Add Photo</span>
-                        </>
-                      )}
-                    </div>
+          <div className="h-2 bg-[#F4F2ED] dark:bg-gray-900" />
+
+          {/* Photos */}
+          <div className="px-4 py-4 bg-white dark:bg-gray-950">
+            <p className="text-[15px] font-medium text-gray-700 dark:text-gray-200">Add photo</p>
+            <p className="text-[13px] text-[#4338CA] mt-1 leading-snug">
+              First picture is the title picture. You can change the order of photos: just grab your photos and drag.
+            </p>
+            <div className="grid grid-cols-4 gap-2 mt-3">
+              {images.map((img, index) => (
+                <div
+                  key={index}
+                  draggable
+                  onDragStart={() => setDragIndex(index)}
+                  onDragOver={e => e.preventDefault()}
+                  onDrop={e => { e.preventDefault(); if (dragIndex !== null) moveImage(dragIndex, index); setDragIndex(null); }}
+                  className={`relative aspect-square rounded-lg overflow-hidden bg-gray-100 dark:bg-gray-800 border-2 ${dragIndex === index ? 'border-[#4338CA]' : 'border-transparent'}`}
+                >
+                  <img src={img} alt={`Photo ${index + 1}`} className="w-full h-full object-cover" />
+                  {index === 0 && (
+                    <span className="absolute bottom-1 left-1 bg-[#4338CA] text-white text-[9px] font-bold px-1.5 py-0.5 rounded">Cover</span>
                   )}
-                </div>
-              </div>
-
-              {/* Title */}
-              <div>
-                <label htmlFor="title" className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                  Product Title
-                </label>
-                <input
-                  type="text"
-                  id="title"
-                  value={title}
-                  onChange={e => setTitle(e.target.value)}
-                  className="mt-1 block w-full px-3 py-2 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg shadow-sm focus:outline-none focus:ring-green-500 focus:border-green-500 text-gray-900 dark:text-gray-200"
-                  required
-                  placeholder="What are you selling?"
-                />
-              </div>
-
-              {/* Category + Price */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label htmlFor="category" className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Category
-                  </label>
-                  <select
-                    id="category"
-                    value={category}
-                    onChange={e => setCategory(e.target.value)}
-                    className="mt-1 block w-full px-3 py-2 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg shadow-sm focus:outline-none focus:ring-green-500 focus:border-green-500 text-gray-900 dark:text-gray-200"
-                  >
-                    {CATEGORIES.map(cat => <option key={cat} value={cat}>{cat}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="price" className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Price (₦)
-                  </label>
-                  <input
-                    type="number"
-                    id="price"
-                    value={price}
-                    onChange={e => setPrice(e.target.value)}
-                    className="mt-1 block w-full px-3 py-2 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg shadow-sm focus:outline-none focus:ring-green-500 focus:border-green-500 text-gray-900 dark:text-gray-200"
-                    required
-                    placeholder="0.00"
-                  />
-                </div>
-              </div>
-
-              {/* ── Quick-Tap Spec Chips ── */}
-              {hasChips && (
-                <div className="bg-green-50 dark:bg-green-900/10 border border-green-100 dark:border-green-800/40 rounded-xl p-3">
                   <button
                     type="button"
-                    onClick={() => setShowChips(v => !v)}
-                    className="w-full flex items-center justify-between mb-2"
+                    onClick={() => removeImage(index)}
+                    aria-label="Remove photo"
+                    className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 text-white flex items-center justify-center"
                   >
-                    <div className="flex items-center gap-2">
-                      <svg className="w-4 h-4 text-green-500" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M9.568 3H5.25A2.25 2.25 0 0 0 3 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 0 0 5.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 0 0 9.568 3Z" />
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M6 6h.008v.008H6V6Z" />
-                      </svg>
-                      <span className="text-xs font-bold text-green-600 dark:text-green-400">Quick fill — tap to add specs</span>
-                    </div>
-                    <svg
-                      className={`w-4 h-4 text-green-400 transition-transform duration-200 ${showChips ? 'rotate-180' : ''}`}
-                      fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor"
-                    >
-                      <path strokeLinecap="round" strokeLinejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" />
-                    </svg>
+                    <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" strokeWidth={3} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" /></svg>
                   </button>
-
-                  {showChips && (
-                    <div className="space-y-1">
-                      {templateData.chips.condition && (
-                        <ChipGroup
-                          label="Condition"
-                          values={templateData.chips.condition}
-                          onSelect={v => handleChipSelect(v, 'condition')}
-                        />
+                  {images.length > 1 && (
+                    <div className="absolute bottom-1 right-1 flex gap-1">
+                      {index > 0 && (
+                        <button type="button" onClick={() => moveImage(index, index - 1)} aria-label="Move left" className="w-5 h-5 rounded bg-black/60 text-white flex items-center justify-center text-[11px]">‹</button>
                       )}
-                      {templateData.chips.brand && (
-                        <ChipGroup
-                          label="Brand"
-                          values={templateData.chips.brand}
-                          onSelect={v => handleChipSelect(v, 'brand')}
-                        />
+                      {index < images.length - 1 && (
+                        <button type="button" onClick={() => moveImage(index, index + 1)} aria-label="Move right" className="w-5 h-5 rounded bg-black/60 text-white flex items-center justify-center text-[11px]">›</button>
                       )}
-                      {templateData.chips.ram && (
-                        <ChipGroup
-                          label="RAM"
-                          values={templateData.chips.ram}
-                          onSelect={v => handleChipSelect(v, 'ram')}
-                        />
-                      )}
-                      {templateData.chips.storage && (
-                        <ChipGroup
-                          label="Storage"
-                          values={templateData.chips.storage}
-                          onSelect={v => handleChipSelect(v, 'storage')}
-                        />
-                      )}
-                      {templateData.chips.extra?.map(group => (
-                        <ChipGroup
-                          key={group.label}
-                          label={group.label}
-                          values={group.values}
-                          onSelect={v => handleChipSelect(v, group.label)}
-                        />
-                      ))}
                     </div>
                   )}
                 </div>
-              )}
-
-              {/* Description */}
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label htmlFor="description" className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Description
-                  </label>
-                  {templateData && !isEditMode && (
-                    <button
-                      type="button"
-                      onClick={() => setDescription(templateData.template)}
-                      className="text-xs text-green-500 hover:text-green-600 font-semibold flex items-center gap-1"
-                    >
-                      <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />
-                      </svg>
-                      Reset template
-                    </button>
-                  )}
-                </div>
-                <textarea
-                  id="description"
-                  ref={descriptionRef}
-                  value={description}
-                  onChange={e => setDescription(e.target.value)}
-                  rows={7}
-                  className="mt-1 block w-full px-3 py-2 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg shadow-sm focus:outline-none focus:ring-green-500 focus:border-green-500 text-gray-900 dark:text-gray-200 font-mono text-sm leading-relaxed"
-                  placeholder="Describe your item..."
-                  required
-                />
-                {templateData && !isEditMode && (
-                  <p className="mt-1 text-xs text-gray-400">
-                    💡 Fill in the fields above, then tap chips to auto-fill specs
-                  </p>
-                )}
-              </div>
-
-              {/* Actions */}
-              <div className="pt-4 flex justify-end space-x-3">
+              ))}
+              {images.length < MAX_IMAGES && (
                 <button
                   type="button"
-                  onClick={handleClose}
-                  className="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
+                  onClick={() => inputRef.current?.click()}
+                  disabled={isProcessing}
+                  className="aspect-square rounded-lg bg-[#EEF2FF] dark:bg-indigo-900/20 flex items-center justify-center text-[#4338CA] text-3xl font-light disabled:opacity-60"
+                  aria-label="Add photo"
                 >
-                  Cancel
+                  {isProcessing ? <span className="animate-spin rounded-full h-6 w-6 border-b-2 border-[#4338CA]" /> : '+'}
                 </button>
+              )}
+            </div>
+            <input
+              ref={inputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/*"
+              multiple
+              className="hidden"
+              onChange={e => handleFiles(e.target.files)}
+            />
+            <p className="text-xs text-gray-400 mt-2.5">Supported formats: JPG, PNG, WEBP. Max 10MB</p>
+            <p className="text-xs text-gray-400">{images.length}/{MAX_IMAGES} photos</p>
+          </div>
+
+          <div className="h-2 bg-[#F4F2ED] dark:bg-gray-900" />
+
+          {/* Price + Location */}
+          <div className="px-4 py-3 grid grid-cols-1 sm:grid-cols-2 gap-3 bg-white dark:bg-gray-950">
+            <div className="flex items-center h-12 rounded-lg border border-gray-300 dark:border-gray-700 px-3 focus-within:border-[#4338CA] focus-within:ring-1 focus-within:ring-[#4338CA]">
+              <span className="text-gray-500 mr-2">₦</span>
+              <input
+                type="number"
+                inputMode="numeric"
+                min="0"
+                value={price}
+                onChange={e => { setPrice(e.target.value); setError(''); }}
+                placeholder="Price*"
+                className="w-full bg-transparent text-gray-900 dark:text-gray-100 text-[15px] focus:outline-none"
+                required
+              />
+            </div>
+            <div className="relative">
+              <select
+                value={location}
+                onChange={e => { setLocation(e.target.value); setError(''); }}
+                aria-label="Select Location"
+                className="w-full h-12 px-4 pr-9 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 text-[15px] appearance-none focus:outline-none focus:border-[#4338CA] focus:ring-1 focus:ring-[#4338CA]"
+              >
+                <option value="Nationwide">Nationwide</option>
+                {NIGERIA_STATES.map(s => <option key={s} value={s}>{s}</option>)}
+              </select>
+              <svg className="w-5 h-5 text-gray-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
+              </svg>
+            </div>
+          </div>
+
+          <div className="h-2 bg-[#F4F2ED] dark:bg-gray-900" />
+
+          {/* Description + chips */}
+          <div className="px-4 py-4 space-y-3 bg-white dark:bg-gray-950">
+            {hasChips && (
+              <div className="bg-[#F5F7FF] dark:bg-indigo-900/10 border border-indigo-100 dark:border-indigo-800/40 rounded-xl p-3">
                 <button
-                  type="submit"
-                  className="bg-green-600 text-white font-bold px-6 py-2 rounded-lg hover:bg-green-700 transition-colors"
+                  type="button"
+                  onClick={() => setShowChips(v => !v)}
+                  className="w-full flex items-center justify-between"
                 >
-                  {isEditMode ? 'Save Changes' : 'Post Ad'}
+                  <span className="text-xs font-bold text-[#4338CA]">Quick fill — tap to add specs</span>
+                  <svg className={`w-4 h-4 text-[#4338CA] transition-transform duration-200 ${showChips ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" />
+                  </svg>
                 </button>
+                {showChips && (
+                  <div className="space-y-1 mt-2.5">
+                    {templateData.chips.condition && <ChipGroup label="Condition" values={templateData.chips.condition} onSelect={v => handleChipSelect(v, 'condition')} />}
+                    {templateData.chips.brand && <ChipGroup label="Brand" values={templateData.chips.brand} onSelect={v => handleChipSelect(v, 'brand')} />}
+                    {templateData.chips.ram && <ChipGroup label="RAM" values={templateData.chips.ram} onSelect={v => handleChipSelect(v, 'ram')} />}
+                    {templateData.chips.storage && <ChipGroup label="Storage" values={templateData.chips.storage} onSelect={v => handleChipSelect(v, 'storage')} />}
+                    {templateData.chips.extra?.map(group => (
+                      <ChipGroup key={group.label} label={group.label} values={group.values} onSelect={v => handleChipSelect(v, group.label)} />
+                    ))}
+                  </div>
+                )}
               </div>
-            </form>
-          )}
-        </div>
+            )}
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label htmlFor="description" className="text-xs font-semibold text-gray-500">Description*</label>
+                {templateData && !isEditMode && (
+                  <button
+                    type="button"
+                    onClick={() => setDescription(templateData.template)}
+                    className="text-xs text-[#4338CA] font-semibold"
+                  >
+                    Reset template
+                  </button>
+                )}
+              </div>
+              <textarea
+                id="description"
+                ref={descriptionRef}
+                value={description}
+                onChange={e => { setDescription(e.target.value); setError(''); }}
+                rows={8}
+                className="w-full px-4 py-3 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 text-sm leading-relaxed focus:outline-none focus:border-[#4338CA] focus:ring-1 focus:ring-[#4338CA]"
+                placeholder="Describe your item..."
+                required
+              />
+            </div>
+          </div>
+
+          <div className="h-2 bg-[#F4F2ED] dark:bg-gray-900" />
+
+          {/* Submit */}
+          <div className="px-4 py-5 bg-white dark:bg-gray-950">
+            {error && <p className="text-sm text-red-500 mb-3">{error}</p>}
+            <button
+              type="submit"
+              className="w-full bg-[#4338CA] hover:bg-[#3730A3] active:bg-[#312E81] text-white font-bold py-3.5 rounded-lg text-[15px] transition-colors"
+            >
+              {isEditMode ? 'Save changes' : 'Publish listing'}
+            </button>
+            <p className="text-[11px] text-gray-500 mt-3 leading-relaxed">
+              By publishing this listing, you accept our <span className="text-[#4338CA]">Terms of Use</span>, confirm that you will abide by the <span className="text-[#4338CA]">Safety Tips</span>, and declare that this posting does not include any Prohibited Items.
+            </p>
+          </div>
+        </form>
       </div>
     </div>
   );

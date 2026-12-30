@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Header } from './components/Header';
-import { CategoryFilter } from './components/CategoryFilter';
+import { HomePage } from './components/HomePage';
+import { BuyerOrdersPage } from './components/BuyerOrdersPage';
 import { ProductGrid } from './components/ProductGrid';
 import { Footer } from './components/Footer';
 import { AddProductModal } from './components/AddProductModal';
@@ -17,7 +18,6 @@ import { ShopProductsPage } from './components/ShopProductsPage';
 import { AdminDashboard } from './components/AdminDashboard';
 import { Toast } from './components/Toast';
 import { Product, User, Theme, Message, MessageThread, Page } from './types';
-import { CATEGORIES, CART_CATEGORIES } from './constants';
 import { generateAvatar } from './utils/avatar';
 import { ChatView } from './components/ChatView';
 import { MessageModal } from './components/MessageModal';
@@ -25,13 +25,19 @@ import * as db from './services/dbService';
 import type { Order } from './services/dbService'; // ADDED: Order type import
 import { isSupabaseConfigured } from './services/supabase_client';
 import { supabase } from './services/supabase_client';
-import { CartPage } from './components/CartPage';
-import { CartItem } from './types';
-import { PinModal } from './components/PinModal';
 import { changeUserPassword } from './services/dbService';
 import { setUserPassword } from './services/dbService'; // add this line
 import { SellerOrdersPage } from './components/SellerOrdersPage';
-import { CATEGORIES, CART_CATEGORIES, SIZE_CATEGORIES } from './constants';
+import { ALL_NIGERIA } from './constants';
+import { canTransitionOrder, isAutoReleasableOrder, ORDER_STATUS_LABELS } from './utils/orderStatus';
+import {
+  initTelegramWebApp,
+  isTelegramMiniApp,
+  loginWithTelegram,
+  syncTelegramChrome,
+  showTelegramBackButton,
+  hideTelegramBackButton,
+} from './services/telegram';
 
 // ── Admin usernames – add yours here ──────────────────────────────────────────
 const ADMIN_USERNAMES = ['admin', 'superadmin007gunfu', 'admin1', 'superadmin00700'];
@@ -45,7 +51,6 @@ const App: React.FC = () => {
   const [orders, setOrders] = useState<Order[]>([]); // ADDED: orders state
   const [currentUser, setCurrentUser] = useState<User | null>(db.getCurrentUser);
   const [savedProductIds, setSavedProductIds] = useState<Set<string>>(new Set());
-  const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [threads, setThreads] = useState<MessageThread[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const sessionCategoryPick = new Map<string, string>();
@@ -54,21 +59,72 @@ const App: React.FC = () => {
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [selectedShop, setSelectedShop] = useState<User | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [location, setLocation] = useState<string>(() => {
+    try { return localStorage.getItem('kano-location') || ALL_NIGERIA; } catch { return ALL_NIGERIA; }
+  });
   const [activePage, setActivePage] = useState<Page>('home');
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [toast, setToast] = useState<{ message: string; id: number } | null>(null);
   const [theme, setTheme] = useState<Theme>(db.getTheme);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  // threadId -> last message timestamp the user has seen (persisted locally)
+  const [readThreads, setReadThreads] = useState<Record<string, number>>(() => {
+    try { return JSON.parse(localStorage.getItem('kano-read-threads') || '{}'); } catch { return {}; }
+  });
   const scrollPosition = useRef(0);
   const shouldRestoreScroll = useRef(false);
 
   // Modals
   const [isAddProductModalOpen, setIsAddProductModalOpen] = useState(false);
   const [productToEdit, setProductToEdit] = useState<Product | null>(null);
+  const [importedProductData, setImportedProductData] = useState<{
+    title?: string; price?: number | string; description?: string; images?: string[];
+    image?: string; category?: string; url?: string;
+  } | null>(null);
   const [authModal, setAuthModal] = useState<{ isOpen: boolean; view: 'login' | 'register' }>({ isOpen: false, view: 'login' });
   const [messageModal, setMessageModal] = useState<{ isOpen: boolean; product: Product | null }>({ isOpen: false, product: null });
-  const [pinModal, setPinModal] = useState<{ isOpen: boolean; mode: 'enter' | 'setup' }>({ isOpen: false, mode: 'enter' });
-  const [pinUnlocked, setPinUnlocked] = useState(false);
+
+  // Telegram Mini App: initialize once and silently authenticate with signed initData.
+  useEffect(() => {
+    if (!isTelegramMiniApp()) return;
+    initTelegramWebApp();
+    let cancelled = false;
+
+    const silentLogin = async () => {
+      const telegramUser = await loginWithTelegram();
+      if (cancelled || !telegramUser) return;
+      const withAdmin = {
+        ...telegramUser,
+        isAdmin: telegramUser.isAdmin === true || ADMIN_USERNAMES.includes(telegramUser.username),
+      };
+      setCurrentUser(withAdmin);
+      setUsers(prev => {
+        const exists = prev.some(u => u.id === withAdmin.id);
+        return exists
+          ? prev.map(u => u.id === withAdmin.id ? withAdmin : u)
+          : [withAdmin, ...prev];
+      });
+    };
+
+    silentLogin();
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    syncTelegramChrome(
+      theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+    );
+  }, [theme]);
+
+  useEffect(() => {
+    if (!isTelegramMiniApp()) return;
+    const backHandler = () => {
+      if (window.history.length > 1) window.history.back();
+      else window.Telegram?.WebApp?.close();
+    };
+    showTelegramBackButton(backHandler);
+    return () => hideTelegramBackButton();
+  }, []);
 
   // --- INITIAL DATA LOAD ---
   useEffect(() => {
@@ -85,13 +141,14 @@ const App: React.FC = () => {
       if (currentUser) {
         const savedIds = await db.getSavedProductIds(currentUser.id);
         setSavedProductIds(savedIds);
-        // ✅ Sync currentUser with fresh DB data (picks up isApprovedSeller etc.)
+        // ✅ Sync currentUser with fresh DB data (picks up profile/admin/boost flags)
         const freshUser = usersData.find(u => u.id === currentUser.id);
         if (freshUser) {
-          setCurrentUser({ 
-            ...freshUser, 
-            isAdmin: ADMIN_USERNAMES.includes(freshUser.username) 
-          });
+          const syncedUser = {
+            ...freshUser,
+            isAdmin: ADMIN_USERNAMES.includes(freshUser.username),
+          };
+          setCurrentUser(syncedUser);
         }
       }
     } catch (err) {
@@ -105,10 +162,16 @@ const importParam = url.searchParams.get('import');
 if (importParam) {
   try {
     const decoded = JSON.parse(atob(importParam));
-    // Pre-fill the add product modal
-    setImportedProductData(decoded);
     url.searchParams.delete('import');
     window.history.replaceState({}, '', url.toString());
+    if (!currentUser) {
+      showToast('Log in to list an item.');
+    } else {
+      // Pre-fill the listing form with the shared product data
+      setImportedProductData(decoded);
+      setProductToEdit(null);
+      setIsAddProductModalOpen(true);
+    }
   } catch {}
 }
     }
@@ -143,6 +206,23 @@ if (importParam) {
       document.documentElement.classList.add('dark');
     } else { document.documentElement.classList.remove('dark'); }
   }, [theme]);
+
+  useEffect(() => {
+    try { localStorage.setItem('kano-location', location); } catch { /* ignore */ }
+  }, [location]);
+
+  useEffect(() => {
+    try { localStorage.setItem('kano-read-threads', JSON.stringify(readThreads)); } catch { /* ignore */ }
+  }, [readThreads]);
+
+  // Mark the open conversation as read up to its latest message
+  const openThread = threads.find(t => t.id === activeThreadId);
+  useEffect(() => {
+    if (!currentUser || !openThread) return;
+    const latest = openThread.messages[openThread.messages.length - 1];
+    const seenUntil = Math.max(openThread.lastMessageTimestamp || 0, latest?.timestamp || 0);
+    setReadThreads(prev => (prev[openThread.id] === seenUntil ? prev : { ...prev, [openThread.id]: seenUntil }));
+  }, [currentUser, openThread?.id, openThread?.lastMessageTimestamp, openThread?.messages.length]);
 
 useEffect(() => {
   if (!('scrollRestoration' in window.history)) return;
@@ -294,50 +374,9 @@ useEffect(() => {
   }
   
   const withAdmin = { ...user, isAdmin: ADMIN_USERNAMES.includes(user.username) };
-  if (withAdmin.pin) {
-    setCurrentUser(withAdmin);
-    setPinUnlocked(false);
-    setPinModal({ isOpen: true, mode: 'enter' });
-  } else {
-    setCurrentUser(withAdmin);
-    setPinUnlocked(true);
-    showToast(`Welcome back, ${user.name}!`);
-  }
+  setCurrentUser(withAdmin);
+  showToast(`Welcome back, ${user.name}!`);
   setAuthModal({ isOpen: false, view: 'login' });
-};
-  const handlePinSuccess = async (enteredPin: string) => {
-  if (!currentUser) return;
-  if (pinModal.mode === 'enter') {
-    if (enteredPin === currentUser.pin) {
-      setPinUnlocked(true);
-      setPinModal({ isOpen: false, mode: 'enter' });
-      showToast(`Welcome back, ${currentUser.name}!`);
-    } else {
-      // Return a signal to the modal to show error — simplest: use a ref or re-open with error
-      showToast('Wrong PIN. Try again.');
-      setPinModal({ isOpen: false, mode: 'enter' });
-      setTimeout(() => setPinModal({ isOpen: true, mode: 'enter' }), 50);
-    }
-  } else if (pinModal.mode === 'setup') {
-    const ok = await db.setUserPin(currentUser.id, enteredPin);
-    if (ok) {
-      setCurrentUser(prev => prev ? { ...prev, pin: enteredPin } : prev);
-      setPinUnlocked(true);
-      setPinModal({ isOpen: false, mode: 'setup' });
-      showToast('PIN set successfully!');
-    }
-  }
-};
-
-const handleForgotPin = async (username: string, newPin: string): Promise<boolean> => {
-  const result = await db.getUserPinByUsername(username);
-  if (!result) return false;
-  const ok = await db.setUserPin(result.id, newPin);
-  if (ok && currentUser && result.id === currentUser.id) {
-    setCurrentUser(prev => prev ? { ...prev, pin: newPin } : prev);
-    setPinUnlocked(true);
-  }
-  return ok;
 };
 
 const handleRegister = async (data: AuthData) => {
@@ -403,17 +442,18 @@ const handleSaveBuyerDetails = async (email: string, address: string, phone: str
   }
 };
   // --- PRODUCTS ---
-  const handleAddProduct = async (data: Omit<Product, 'id' | 'sellerId' | 'location' | 'date'>) => {
+  const handleAddProduct = async (data: Omit<Product, 'id' | 'sellerId' | 'date'>) => {
     if (!currentUser) { setAuthModal({ isOpen: true, view: 'login' }); showToast('Please log in to post.'); return; }
-    const p = await db.createProduct({ ...data, sellerId: currentUser.id, location: 'Nationwide', date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) });
-    if (p) { setProducts(prev => [p, ...prev]); showToast('Ad posted successfully!'); }
-    else showToast('Error posting ad.');
+    const p = await db.createProduct({ ...data, sellerId: currentUser.id, location: data.location || 'Nationwide', date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) });
+    if (p) { setProducts(prev => [p, ...prev]); showToast('Listing published!'); }
+    else showToast('Error publishing listing.');
   };
 
   const handleUpdateProduct = async (updated: Product) => {
+    if (!currentUser) { setAuthModal({ isOpen: true, view: 'login' }); showToast('Please log in to post.'); return; }
     const ok = await db.updateProduct(updated.id, updated);
-    if (ok) { setProducts(products.map(p => p.id === updated.id ? updated : p)); showToast('Ad updated.'); setProductToEdit(null); }
-    else showToast('Error updating ad.');
+    if (ok) { setProducts(products.map(p => p.id === updated.id ? updated : p)); showToast('Listing updated.'); setProductToEdit(null); }
+    else showToast('Error updating listing.');
   };
 
   const handleDeleteProduct = async (id: string) => {
@@ -435,6 +475,7 @@ const handleSaveBuyerDetails = async (email: string, address: string, phone: str
     setIsAddProductModalOpen(true);
   };
   const handleAdminImportProducts = async (items: Omit<Product, 'id'>[]) => {
+    if (!currentUser) { showToast('Please log in to import listings.'); return { created: 0, skipped: items.length }; }
     let created = 0;
     for (const item of items) {
       const createdProduct = await db.createProduct(item);
@@ -469,20 +510,60 @@ const handleSaveBuyerDetails = async (email: string, address: string, phone: str
     }
   };
 
-  // ADDED: Order status update handler
+  // Order status update handler — enforces role-based transitions and guards against races.
   const handleUpdateOrderStatus = async (orderId: string, status: Order['status']) => {
-    const ok = await db.updateOrderStatus(orderId, status);
+    const order = orders.find(o => o.id === orderId);
+    if (!order) { showToast('Order not found.'); return; }
+    if (!canTransitionOrder(order, status, currentUser)) {
+      showToast('That status change is not allowed for this order.');
+      return;
+    }
+    const ok = await db.updateOrderStatus(orderId, status, order.status);
     if (ok) {
       setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status, updatedAt: new Date().toISOString() } : o));
-      showToast(`Order marked as ${status}.`);
+      showToast(`Order marked as ${ORDER_STATUS_LABELS[status] ?? status}.`);
     } else {
-      showToast('Error updating order status.');
+      showToast('Could not update the order. It may have already changed.');
     }
   };
 
+  // Auto-complete delivered orders once the 24-hour buyer review window has passed.
+  const autoReleaseAttempted = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!orders.length) return;
+    let cancelled = false;
+    const releaseDueOrders = async () => {
+      const due = orders.filter(o => isAutoReleasableOrder(o) && !autoReleaseAttempted.current.has(o.id));
+      for (const order of due) {
+        autoReleaseAttempted.current.add(order.id);
+        const ok = await db.updateOrderStatus(order.id, 'completed', 'delivered');
+        if (cancelled) return;
+        if (ok) {
+          setOrders(prev => prev.map(o =>
+            o.id === order.id && o.status === 'delivered'
+              ? { ...o, status: 'completed', updatedAt: new Date().toISOString() }
+              : o
+          ));
+          if (currentUser && order.buyerId === currentUser.id) {
+            showToast('Order automatically completed after the 24-hour review window.');
+          }
+        } else {
+          autoReleaseAttempted.current.delete(order.id);
+        }
+      }
+    };
+    releaseDueOrders();
+    const timer = window.setInterval(releaseDueOrders, 60_000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [orders, currentUser?.id]);
+
   // --- SAVE / TOGGLE ---
   const handleToggleSave = async (productId: string) => {
-    if (!currentUser) { setAuthModal({ isOpen: true, view: 'login' }); showToast('Log in to save items.'); return; }
+    if (!currentUser) {
+      if (isTelegramMiniApp()) showToast('Signing you in automatically…');
+      else { setAuthModal({ isOpen: true, view: 'login' }); showToast('Log in to save items.'); }
+      return;
+    }
     const isSaved = savedProductIds.has(productId);
     if (isSaved) {
       const ok = await db.unsaveProduct(currentUser.id, productId);
@@ -495,9 +576,13 @@ const handleSaveBuyerDetails = async (email: string, address: string, phone: str
 
   // --- NAVIGATION ---
   const handlePostAdClick = () => {
-  if (!currentUser) { setAuthModal({ isOpen: true, view: 'login' }); return; }
-  if (!currentUser.isApprovedSeller && !currentUser.isAdmin) {
-    showToast('Seller access required. Contact admin to get approved.');
+  if (!currentUser) {
+    if (isTelegramMiniApp()) {
+      showToast('Signing you in automatically…');
+    } else {
+      setAuthModal({ isOpen: true, view: 'login' });
+      showToast('Log in to list an item.');
+    }
     return;
   }
   setProductToEdit(null); setIsAddProductModalOpen(true);
@@ -516,10 +601,16 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
   return ok;
 };
 
-  const handleSelectShop = (seller: User) => {
-    if (!selectedCategory) return;
-    window.history.pushState({ view: 'shop', sellerId: seller.id, category: selectedCategory, page: 'home' }, '', `#shop=${seller.id}`);
+  // Enter a seller's storefront. A category is optional — without one the whole store is shown.
+  const handleSelectShop = (seller: User, category?: string) => {
+    const cat = category ?? null;
+    window.history.pushState({ view: 'shop', sellerId: seller.id, category: cat, page: 'home' }, '', `#shop=${seller.id}`);
+    setActivePage('home');
+    setSelectedCategory(cat);
     setSelectedShop(seller);
+    setSelectedProduct(null);
+    setActiveThreadId(null);
+    setSearchQuery('');
   };
 
   const handleSelectProduct = (product: Product) => {
@@ -529,58 +620,37 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
   };
 
   const handleMessageSeller = (product: Product) => {
-    if (!currentUser) { setAuthModal({ isOpen: true, view: 'login' }); return; }
+    if (!currentUser) {
+      if (isTelegramMiniApp()) showToast('Signing you in automatically…');
+      else setAuthModal({ isOpen: true, view: 'login' });
+      return;
+    }
     if (currentUser.id === product.sellerId) { showToast("You can't message yourself."); return; }
     setMessageModal({ isOpen: true, product });
   };
 
- const handleAddToCart = (product: Product, size?: string) => {
-  if (!currentUser) { setAuthModal({ isOpen: true, view: 'login' }); return; }
-  if (!CART_CATEGORIES.has(product.category) && !SIZE_CATEGORIES[product.category]) {
-    showToast('This item cannot be added to cart.');
-    return;
-  }
-  setCartItems(prev => {
-    const key = `${product.id}-${size ?? ''}`;
-    const existing = prev.find(i => i.product.id === product.id && i.selectedSize === size);
-    if (existing) return prev.map(i =>
-      i.product.id === product.id && i.selectedSize === size
-        ? { ...i, quantity: i.quantity + 1 } : i
-    );
-    return [...prev, { product, quantity: 1, selectedSize: size }];
-  });
-  showToast(size ? `Added to cart (size ${size})!` : 'Added to cart!');
-};
-
-const handleUpdateCartQuantity = (productId: string, quantity: number) => {
-  if (quantity <= 0) { handleRemoveFromCart(productId); return; }
-  setCartItems(prev => prev.map(i => i.product.id === productId ? { ...i, quantity } : i));
-};
-
-const handleRemoveFromCart = (productId: string) => {
-  setCartItems(prev => prev.filter(i => i.product.id !== productId));
-  showToast('Removed from cart.');
-};
-
-const cartCount = cartItems.reduce((sum, i) => sum + i.quantity, 0);
   const handleSendMessage = async (text: string) => {
     if (!currentUser || !messageModal.product) return;
     const { product } = messageModal;
     const participants: [string, string] = [currentUser.id, product.sellerId].sort() as [string, string];
     const threadId = `${product.id}-${participants[0]}-${participants[1]}`;
     const msg: Message = { id: Date.now().toString(), senderId: currentUser.id, text, timestamp: Date.now() };
-    const existing = threads.find(t => t.id === threadId);
+    // Reuse an existing conversation about this product if one exists (even under a legacy id)
+    const existing = threads.find(t => t.id === threadId) ||
+      threads.find(t => t.productId === product.id && t.participants.includes(currentUser.id) && t.participants.includes(product.sellerId));
+    const targetThreadId = existing?.id ?? threadId;
     if (existing) {
-      const created = await db.createMessage(msg, threadId);
-      if (created) setThreads(threads.map(t => t.id === threadId ? { ...t, messages: [...t.messages, created], lastMessageTimestamp: created.timestamp } : t));
+      const created = await db.createMessage(msg, existing.id);
+      if (created) setThreads(prev => prev.map(t => t.id === existing.id ? { ...t, messages: [...t.messages, created], lastMessageTimestamp: created.timestamp } : t));
     } else {
       const thread = await db.createThread({ id: threadId, productId: product.id, productTitle: product.title, participants, lastMessageTimestamp: msg.timestamp });
       if (thread) { const created = await db.createMessage(msg, threadId); if (created) setThreads(prev => [...prev, { ...thread, messages: [created] }]); }
     }
     setMessageModal({ isOpen: false, product: null });
+    setSelectedProduct(null); setSelectedCategory(null); setSelectedShop(null);
     showToast('Message sent!');
     window.history.pushState({ page: 'messages' }, '', '#messages'); setActivePage('messages');
-    window.history.pushState({ view: 'thread', threadId, page: 'messages' }, '', `#thread=${threadId}`); setActiveThreadId(threadId);
+    window.history.pushState({ view: 'thread', threadId: targetThreadId, page: 'messages' }, '', `#thread=${targetThreadId}`); setActiveThreadId(targetThreadId);
   };
 
   const handleSendMessageInChat = async (text: string, threadId: string) => {
@@ -638,11 +708,37 @@ const cartCount = cartItems.reduce((sum, i) => sum + i.quantity, 0);
   const userProducts = useMemo(() => currentUser ? products.filter(p => p.sellerId === currentUser.id) : [], [products, currentUser]);
   const activeThread = threads.find(t => t.id === activeThreadId);
 
+  // Conversations where the latest message is from the other person and hasn't been read yet
+  const unreadThreadIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!currentUser) return ids;
+    for (const t of threads) {
+      if (!t.participants.includes(currentUser.id)) continue;
+      const last = t.messages[t.messages.length - 1];
+      if (!last || last.senderId === currentUser.id) continue;
+      const latest = Math.max(t.lastMessageTimestamp || 0, last.timestamp || 0);
+      if (latest > (readThreads[t.id] || 0)) ids.add(t.id);
+    }
+    return ids;
+  }, [threads, currentUser, readThreads]);
+
+  // Homepage listings filtered by the selected location
+  const homeProducts = useMemo(() => {
+    if (!location || location === ALL_NIGERIA) return products;
+    return products.filter(p => p.location === location);
+  }, [products, location]);
+
+  const handleOpenProductFromChat = (product: Product) => {
+    window.history.pushState({ view: 'product', productId: product.id, page: 'messages' }, '', `#product=${product.id}`);
+    setActiveThreadId(null);
+    setSelectedProduct(product);
+  };
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center min-h-screen bg-gray-50 dark:bg-gray-950">
         <div className="flex flex-col items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-green-500 to-amber-400 animate-pulse shadow-lg shadow-green-200 dark:shadow-green-900/40" />
+          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-amber-400 animate-pulse shadow-lg shadow-indigo-200 dark:shadow-indigo-900/40" />
           <p className="text-sm text-gray-400 font-medium">Nairabulk…</p>
         </div>
       </div>
@@ -664,11 +760,12 @@ const cartCount = cartItems.reduce((sum, i) => sum + i.quantity, 0);
           isSaved={savedProductIds.has(selectedProduct.id)}
           onToggleSave={() => handleToggleSave(selectedProduct.id)}
           onPaymentSuccess={(reference) => {
-            showToast('🎉 Payment successful! Order placed.');
+            showToast('🎉 Payment successful! Funds are held in Safe Deal.');
           }}
-          onAddToCart={handleAddToCart}
-cartItemCount={cartItems.find(i => i.product.id === selectedProduct.id)?.quantity ?? 0}
           onSaveBuyerDetails={handleSaveBuyerDetails}
+          onViewOrders={() => handlePageChange('orders')}
+          onVisitStore={(seller) => handleSelectShop(seller)}
+          sellerProductCount={products.filter(p => p.sellerId === selectedProduct.sellerId).length}
         />
       );
     }
@@ -678,22 +775,25 @@ cartItemCount={cartItems.find(i => i.product.id === selectedProduct.id)?.quantit
       const otherId = activeThread.participants.find(p => p !== currentUser?.id);
       const participant = users.find(u => u.id === otherId);
       if (!currentUser || !participant) return null;
+      const chatProduct = products.find(p => p.id === activeThread.productId) ?? null;
       return <ChatView
-  thread={activeThread}
-  currentUser={currentUser}
-  participant={participant}
-  onClose={handleBack}
-  onSendMessage={text => handleSendMessageInChat(text, activeThread.id)}
-  onNewMessage={(msg) => {
-    setThreads(prev =>
-      prev.map(t =>
-        t.id === activeThread.id
-          ? { ...t, messages: [...t.messages, msg], lastMessageTimestamp: msg.timestamp }
-          : t
-      )
-    );
-  }}
-/>;
+        thread={activeThread}
+        currentUser={currentUser}
+        participant={participant}
+        product={chatProduct}
+        onClose={handleBack}
+        onSendMessage={text => handleSendMessageInChat(text, activeThread.id)}
+        onOpenProduct={handleOpenProductFromChat}
+        onNewMessage={(msg) => {
+          setThreads(prev =>
+            prev.map(t =>
+              t.id === activeThread.id
+                ? { ...t, messages: [...t.messages, msg], lastMessageTimestamp: msg.timestamp }
+                : t
+            )
+          );
+        }}
+      />;
     }
 
     switch (activePage) {
@@ -716,27 +816,34 @@ cartItemCount={cartItems.find(i => i.product.id === selectedProduct.id)?.quantit
 
       case 'saved':
         return currentUser
-          ? <SavedPage products={savedProducts} onMessageSeller={handleMessageSeller} savedProductIds={savedProductIds} onToggleSave={handleToggleSave} onSelectProduct={handleSelectProduct} />
+          ? <SavedPage products={savedProducts} users={users} onMessageSeller={handleMessageSeller} savedProductIds={savedProductIds} onToggleSave={handleToggleSave} onSelectProduct={handleSelectProduct} onSelectShop={handleSelectShop} />
           : <AuthPrompt page="saved" onLoginClick={() => setAuthModal({ isOpen: true, view: 'login' })} />;
 
       case 'messages':
         return currentUser
-          ? <MessagesPage threads={threads} currentUser={currentUser} users={users} onSelectThread={handleThreadSelect} />
+          ? <MessagesPage
+              threads={threads}
+              currentUser={currentUser}
+              users={users}
+              products={products}
+              unreadThreadIds={unreadThreadIds}
+              onSelectThread={handleThreadSelect}
+              onBack={handleBack}
+            />
           : <AuthPrompt page="messages" onLoginClick={() => setAuthModal({ isOpen: true, view: 'login' })} />;
-case 'cart':
-  return currentUser
-    ? <CartPage
-        cartItems={cartItems}
-        onUpdateQuantity={handleUpdateCartQuantity}
-        onRemoveItem={handleRemoveFromCart}
-        onCheckout={(product) => { handleSelectProduct(product); }}
-        onSelectProduct={handleSelectProduct}
-        currentUser={currentUser}
-        onLoginClick={() => setAuthModal({ isOpen: true, view: 'login' })}
-        users={users}
-        onCartCheckoutSuccess={() => setCartItems([])}
-      />
-    : <AuthPrompt page="cart" onLoginClick={() => setAuthModal({ isOpen: true, view: 'login' })} />;
+
+      case 'orders':
+        return currentUser
+          ? <BuyerOrdersPage
+              currentUser={currentUser}
+              orders={orders}
+              products={products}
+              users={users}
+              onBack={handleBack}
+              onUpdateOrderStatus={handleUpdateOrderStatus}
+              onOpenProduct={handleSelectProduct}
+            />
+          : <AuthPrompt page="profile" onLoginClick={() => setAuthModal({ isOpen: true, view: 'login' })} />;
      case 'profile':
   return currentUser
     ? (
@@ -757,8 +864,7 @@ case 'cart':
         onDeleteProduct={handleDeleteProduct}
         theme={theme}
         setTheme={setTheme}
-        onSetPin={() => setPinModal({ isOpen: true, mode: 'setup' })}  // ✅ added here
-        onChangePassword={handleChangePassword}   // ← ADD THIS LINE
+        onChangePassword={handleChangePassword}
         onImportProducts={handleAdminImportProducts}
       />
     )
@@ -789,8 +895,8 @@ case 'cart':
         // Search results
         if (searchQuery) {
           return (
-            <div className="max-w-7xl mx-auto px-4 sm:px-6">
-              <div className="pt-6 pb-2">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-4 pb-8">
+              <div className="pb-2">
                 <p className="text-sm text-gray-500 dark:text-gray-400">
                   <span className="font-semibold text-gray-800 dark:text-gray-200">
                     {filteredProducts.length + filteredSellers.length} results
@@ -803,7 +909,7 @@ case 'cart':
               {filteredSellers.length > 0 && (
                 <div className="mb-8">
                   <h3 className="text-base font-bold text-gray-900 dark:text-white mb-3 flex items-center gap-2">
-                    <svg className="w-4 h-4 text-green-500" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+                    <svg className="w-4 h-4 text-indigo-500" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 21v-7.5a.75.75 0 0 1 .75-.75h3a.75.75 0 0 1 .75.75V21m-4.5 0H2.36m11.14 0H18m0 0h3.64m-1.39 0V9.349M3.75 21V9.349m0 0a3.001 3.001 0 0 0 3.75-.615A2.993 2.993 0 0 0 9.75 9.75c.896 0 1.7-.393 2.25-1.016a2.993 2.993 0 0 0 2.25 1.016c.896 0 1.7-.393 2.25-1.015a3.001 3.001 0 0 0 3.75.614m-16.5 0a3.004 3.004 0 0 1-.621-4.72l1.189-1.19A1.5 1.5 0 0 1 5.378 3h13.243a1.5 1.5 0 0 1 1.06.44l1.19 1.189a3 3 0 0 1-.621 4.72M6.75 18h3.75a.75.75 0 0 0 .75-.75V13.5a.75.75 0 0 0-.75-.75H6.75a.75.75 0 0 0-.75.75v3.75c0 .414.336.75.75.75Z" />
                     </svg>
                     Shops
@@ -817,27 +923,18 @@ case 'cart':
                       return (
                         <button
                           key={seller.id}
-                          onClick={() => {
-                            // Navigate to the seller's first category, or show all products
-                            const firstCategory = sellerProducts[0]?.category ?? null;
-                            if (firstCategory) {
-                              setSearchQuery('');
-                              setSelectedCategory(firstCategory);
-                              setSelectedShop(seller);
-                              window.history.pushState({ view: 'shop', sellerId: seller.id, category: firstCategory, page: 'home' }, '', `#shop=${seller.id}`);
-                            }
-                          }}
-                          className="group bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 hover:border-green-200 dark:hover:border-green-800/60 overflow-hidden hover:shadow-xl hover:shadow-green-50 dark:hover:shadow-green-900/10 transition-all duration-300 hover:-translate-y-0.5 text-left"
+                          onClick={() => handleSelectShop(seller)}
+                          className="group bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 hover:border-indigo-200 dark:hover:border-indigo-800/60 overflow-hidden hover:shadow-xl hover:shadow-indigo-50 dark:hover:shadow-indigo-900/10 transition-all duration-300 hover:-translate-y-0.5 text-left"
                         >
                           {/* Banner / thumbnail */}
-                          <div className="relative h-24 bg-gradient-to-br from-green-50 to-amber-50 dark:from-gray-800 dark:to-gray-900 overflow-hidden">
+                          <div className="relative h-24 bg-gradient-to-br from-indigo-50 to-amber-50 dark:from-gray-800 dark:to-gray-900 overflow-hidden">
                             {thumbnail
                               ? <img src={thumbnail} alt="" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 opacity-70" />
                               : <div className="flex items-center justify-center h-full text-3xl opacity-20">🏪</div>
                             }
                             <div className="absolute inset-0 bg-gradient-to-t from-black/20 to-transparent" />
                             <div className="absolute bottom-2 right-2">
-                              <span className="bg-green-500 text-white text-xs font-bold px-2 py-0.5 rounded-full">
+                              <span className="bg-indigo-500 text-white text-xs font-bold px-2 py-0.5 rounded-full">
                                 {sellerProducts.length} listing{sellerProducts.length !== 1 ? 's' : ''}
                               </span>
                             </div>
@@ -868,7 +965,7 @@ case 'cart':
                                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 line-clamp-1">{seller.bio}</p>
                               )}
                             </div>
-                            <svg className="w-4 h-4 text-gray-300 dark:text-gray-600 group-hover:text-green-400 transition-colors flex-shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor">
+                            <svg className="w-4 h-4 text-gray-300 dark:text-gray-600 group-hover:text-indigo-400 transition-colors flex-shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor">
                               <path strokeLinecap="round" strokeLinejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
                             </svg>
                           </div>
@@ -883,7 +980,7 @@ case 'cart':
               {filteredProducts.length > 0 && (
                 <>
                   <h3 className="text-base font-bold text-gray-900 dark:text-white mb-3 flex items-center gap-2">
-                    <svg className="w-4 h-4 text-green-500" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+                    <svg className="w-4 h-4 text-indigo-500" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 0 0 2.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 0 0-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 0 0 .75-.75 2.25 2.25 0 0 0-.1-.664m-5.8 0A2.251 2.251 0 0 1 13.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25Z" />
                     </svg>
                     Products
@@ -895,10 +992,12 @@ case 'cart':
                       const bB = isActiveBoosted(users.find(u => u.id === b.sellerId) as any) ? 1 : 0;
                       return bB - aB;
                     })}
+                    users={users}
                     onMessageSeller={handleMessageSeller}
                     savedProductIds={savedProductIds}
                     onToggleSave={handleToggleSave}
                     onSelectProduct={handleSelectProduct}
+                    onSelectShop={handleSelectShop}
                   />
                 </>
               )}
@@ -915,8 +1014,8 @@ case 'cart':
           );
         }
 
-        if (selectedShop && selectedCategory) {
-          return <ShopProductsPage seller={selectedShop} category={selectedCategory} products={products} savedProductIds={savedProductIds} onToggleSave={handleToggleSave} onSelectProduct={handleSelectProduct} onMessageSeller={handleMessageSeller} onBack={handleBack} />;
+        if (selectedShop) {
+          return <ShopProductsPage seller={selectedShop} category={selectedCategory} products={products} users={users} savedProductIds={savedProductIds} onToggleSave={handleToggleSave} onSelectProduct={handleSelectProduct} onMessageSeller={handleMessageSeller} onSelectShop={handleSelectShop} onBack={handleBack} />;
         }
 
         if (selectedCategory) {
@@ -924,153 +1023,38 @@ case 'cart':
         }
 
         return (
-  <>
-    <CategoryFilter categories={CATEGORIES} selectedCategory={null} setSelectedCategory={handleSelectCategory} />
-
-   
-   {(() => {
-  const boostedUsers = users.filter(isActiveBoosted);
-  if (boostedUsers.length === 0) return null;
-  return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-8">
-      <div className="flex items-center gap-2 mb-4">
-        <div className="flex items-center gap-1.5 bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 text-xs font-bold px-2.5 py-1 rounded-full">
-          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
-            <path fillRule="evenodd" d="M9 4.5a.75.75 0 0 1 .721.544l.813 2.846a3.75 3.75 0 0 0 2.576 2.576l2.846.813a.75.75 0 0 1 0 1.442l-2.846.813a3.75 3.75 0 0 0-2.576 2.576l-.813 2.846a.75.75 0 0 1-1.442 0l-.813-2.846a3.75 3.75 0 0 0-2.576-2.576l-2.846-.813a.75.75 0 0 1 0-1.442l2.846-.813A3.75 3.75 0 0 0 7.466 7.89l.813-2.846A.75.75 0 0 1 9 4.5Z" clipRule="evenodd" />
-          </svg>
-          Featured
-        </div>
-        <h3 className="text-lg font-bold text-gray-900 dark:text-white">Featured Stores</h3>
-      </div>
-
-      <div className="space-y-6 mb-8">
-        {boostedUsers.map(seller => {
-          // Pick a random category for this seller (stable per session)
-const sellerAllProducts = products.filter(p => p.sellerId === seller.id);
-const sellerCategories = [...new Set(sellerAllProducts.map(p => p.category))];
-
-if (!sessionCategoryPick.has(seller.id) || !sellerCategories.includes(sessionCategoryPick.get(seller.id)!)) {
-  const randomCat = sellerCategories[Math.floor(Math.random() * sellerCategories.length)];
-  sessionCategoryPick.set(seller.id, randomCat);
-}
-
-const pickedCategory = sessionCategoryPick.get(seller.id)!;
-const sellerProducts = sellerAllProducts.filter(p => p.category === pickedCategory).slice(0, 4);
-          if (sellerProducts.length === 0) return null;
-          return (
-            <div key={seller.id} className="bg-white dark:bg-gray-900 rounded-2xl border-2 border-amber-200 dark:border-amber-800/50 overflow-hidden">
-              {/* Store Header */}
-              <div className="flex items-center justify-between px-4 py-3 border-b border-amber-100 dark:border-amber-900/30 bg-amber-50/50 dark:bg-amber-900/10">
-                <div className="flex items-center gap-3">
-                  <div className="relative">
-                    <img
-                      src={seller.profilePicture}
-                      alt={seller.name}
-                      className="w-10 h-10 rounded-xl object-cover ring-2 ring-amber-300 dark:ring-amber-700"
-                    />
-                    <div className="absolute -top-1 -right-1 w-4 h-4 bg-amber-400 rounded-full flex items-center justify-center">
-                      <svg className="w-2.5 h-2.5 text-white" viewBox="0 0 24 24" fill="currentColor">
-                        <path fillRule="evenodd" d="M9 4.5a.75.75 0 0 1 .721.544l.813 2.846a3.75 3.75 0 0 0 2.576 2.576l2.846.813a.75.75 0 0 1 0 1.442l-2.846.813a3.75 3.75 0 0 0-2.576 2.576l-.813 2.846a.75.75 0 0 1-1.442 0l-.813-2.846a3.75 3.75 0 0 0-2.576-2.576l-2.846-.813a.75.75 0 0 1 0-1.442l2.846-.813A3.75 3.75 0 0 0 7.466 7.89l.813-2.846A.75.75 0 0 1 9 4.5Z" clipRule="evenodd" />
-                      </svg>
-                    </div>
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <p className="font-bold text-gray-900 dark:text-white text-sm">{seller.name}</p>
-                      {seller.isVerified && (
-                        <svg className="w-3.5 h-3.5 text-blue-500" viewBox="0 0 24 24" fill="currentColor">
-                          <path fillRule="evenodd" d="M8.603 3.799A4.49 4.49 0 0 1 12 2.25c1.357 0 2.573.6 3.397 1.549a4.49 4.49 0 0 1 3.498 1.307 4.491 4.491 0 0 1 1.307 3.497A4.49 4.49 0 0 1 21.75 12a4.49 4.49 0 0 1-1.549 3.397 4.491 4.491 0 0 1-1.307 3.497 4.491 4.491 0 0 1-3.497 1.307A4.49 4.49 0 0 1 12 21.75a4.49 4.49 0 0 1-3.397-1.549 4.491 4.491 0 0 1-3.497-1.307 4.491 4.491 0 0 1-1.307-3.497A4.49 4.49 0 0 1 2.25 12a4.49 4.49 0 0 1 1.549-3.397 4.491 4.491 0 0 1 1.307-3.497 4.491 4.491 0 0 1 3.497-1.307Zm7.007 6.387a.75.75 0 1 0-1.22-.872l-3.236 4.53L9.53 12.22a.75.75 0 0 0-1.06 1.06l2.25 2.25a.75.75 0 0 0 1.14-.094l3.75-5.25Z" clipRule="evenodd" />
-                        </svg>
-                      )}
-                    </div>
-                    <p className="text-xs text-gray-400">
-  @{seller.username} · 
-  <span className="text-green-500 font-semibold ml-1">{pickedCategory}</span>
-</p>
-                    {seller.bio && <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 line-clamp-1">{seller.bio}</p>}
-                  </div>
-                </div>
-                <button
-                  onClick={() => {
-  setSelectedCategory(pickedCategory);
-  setSelectedShop(seller);
-  window.history.pushState(
-    { view: 'shop', sellerId: seller.id, category: pickedCategory, page: 'home' },
-    '',
-    `#shop=${seller.id}`
-  );
-}}
-                  className="flex items-center gap-1 text-xs font-bold text-amber-600 dark:text-amber-400 bg-amber-100 dark:bg-amber-900/30 hover:bg-amber-200 dark:hover:bg-amber-900/50 px-3 py-1.5 rounded-xl transition-colors"
-                >
-                  View Store
-                  <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
-                  </svg>
-                </button>
-              </div>
-
-              {/* Store Products - horizontal scroll on mobile */}
-              <div className="p-3">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  {sellerProducts.map(product => {
-                    const isSaved = savedProductIds.has(product.id);
-                    return (
-                      <div key={product.id} className="group relative bg-gray-50 dark:bg-gray-800 rounded-xl overflow-hidden border border-gray-100 dark:border-gray-700 hover:border-amber-300 dark:hover:border-amber-700 hover:shadow-md transition-all duration-200">
-                        <button
-                          onClick={() => handleSelectProduct(product)}
-                          className="relative block aspect-square overflow-hidden bg-gray-100 dark:bg-gray-700 w-full"
-                        >
-                          {product.images?.[0] ? (
-                            <img
-                              src={product.images[0]}
-                              alt={product.title}
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-gray-300">
-                              <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" strokeWidth={1} stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" d="m2.25 15.75 5.159-5.159a2.25 2.25 0 0 1 3.182 0l5.159 5.159m-1.5-1.5 1.409-1.409a2.25 2.25 0 0 1 3.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 0 0 1.5-1.5V6a1.5 1.5 0 0 0-1.5-1.5H3.75A1.5 1.5 0 0 0 2.25 6v12a1.5 1.5 0 0 0 1.5 1.5Zm10.5-11.25h.008v.008h-.008V8.25Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z" />
-                              </svg>
-                            </div>
-                          )}
-                          {/* Save button */}
-                          <button
-                            onClick={e => { e.stopPropagation(); handleToggleSave(product.id); }}
-                            className={`absolute top-1.5 right-1.5 w-6 h-6 rounded-full flex items-center justify-center shadow transition-all ${isSaved ? 'bg-green-500 text-white' : 'bg-white/90 text-gray-400 hover:text-green-500'}`}
-                          >
-                            <svg className="w-3 h-3" viewBox="0 0 24 24" strokeWidth={2} fill={isSaved ? 'currentColor' : 'none'} stroke="currentColor">
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12Z" />
-                            </svg>
-                          </button>
-                        </button>
-                        <button onClick={() => handleSelectProduct(product)} className="block p-2 text-left w-full">
-                          <p className="text-xs font-semibold text-gray-800 dark:text-gray-200 line-clamp-1 leading-snug">{product.title}</p>
-                          <p className="text-sm font-bold text-green-500 mt-0.5">₦{product.price.toLocaleString()}</p>
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      <div className="border-t border-gray-100 dark:border-gray-800 mb-6" />
-    </div>
-  );
-})()}
-
-  </>
-);
+          <HomePage
+            products={homeProducts}
+            users={users}
+            currentUser={currentUser}
+            savedProductIds={savedProductIds}
+            onToggleSave={handleToggleSave}
+            onSelectProduct={handleSelectProduct}
+            onSelectCategory={handleSelectCategory}
+            onSelectShop={handleSelectShop}
+            onMessageSeller={handleMessageSeller}
+            onPostAdClick={handlePostAdClick}
+            onOpenOrders={() => handlePageChange('orders')}
+            onOpenProfile={() => handlePageChange('profile')}
+            onLoginClick={() => setAuthModal({ isOpen: true, view: 'login' })}
+            locationLabel={location}
+          />
+        );
     }
   };
 
   // Hide header/footer/nav on admin page
   const isAdmin = activePage === 'admin';
+  // Pages that render their own mobile top bar
+  const hasOwnMobileHeader =
+    !!selectedProduct || !!activeThread || activePage === 'messages' ||
+    activePage === 'orders' || activePage === 'seller-orders';
+  const isHomeHero =
+    activePage === 'home' && !selectedProduct && !activeThread &&
+    !searchQuery && !selectedCategory && !selectedShop;
 
   return (
-    <div className="flex flex-col min-h-screen bg-gray-50 dark:bg-gray-950" style={{ fontFamily: "'DM Sans', 'Segoe UI', sans-serif" }}>
+    <div className="flex flex-col min-h-screen bg-[#F4F2ED] dark:bg-gray-950" style={{ fontFamily: "'Plus Jakarta Sans', 'Segoe UI', sans-serif" }}>
       {!isAdmin && (
         <Header
           searchQuery={searchQuery}
@@ -1079,32 +1063,34 @@ const sellerProducts = sellerAllProducts.filter(p => p.category === pickedCatego
           activePage={activePage}
           setActivePage={handlePageChange}
           currentUser={currentUser}
-          cartCount={cartCount}
+          unreadCount={unreadThreadIds.size}
+          location={location}
+          setLocation={setLocation}
           onLoginClick={() => setAuthModal({ isOpen: true, view: 'login' })}
+          variant={isHomeHero ? 'full' : 'compact'}
+          desktopOnly={hasOwnMobileHeader}
         />
       )}
       <main className={`flex-grow ${!isAdmin ? 'pb-16 md:pb-0' : ''}`}>
         {renderPage()}
       </main>
-      {!isAdmin && <Footer />}
+      {!isAdmin && !selectedProduct && !activeThread && <Footer />}
       {!isAdmin && (
-        <BottomNav onPostAdClick={handlePostAdClick} activePage={activePage} setActivePage={handlePageChange} cartCount={cartCount} />
+        <BottomNav
+          onPostAdClick={handlePostAdClick}
+          activePage={activePage}
+          setActivePage={handlePageChange}
+          unreadCount={unreadThreadIds.size}
+        />
       )}
       <AddProductModal
         isOpen={isAddProductModalOpen}
-        onClose={() => { setIsAddProductModalOpen(false); setProductToEdit(null); }}
+        onClose={() => { setIsAddProductModalOpen(false); setProductToEdit(null); setImportedProductData(null); }}
         onAddProduct={handleAddProduct}
         onUpdateProduct={handleUpdateProduct}
         productToEdit={productToEdit}
+        initialData={importedProductData}
       />
-      <PinModal
-  isOpen={pinModal.isOpen}
-  mode={pinModal.mode}
-  username={currentUser?.username}
-  onSuccess={handlePinSuccess}
-  onClose={pinModal.mode === 'setup' ? () => setPinModal({ isOpen: false, mode: 'setup' }) : undefined}
-  onForgotPin={handleForgotPin}
-/>
       <AuthModal
         isOpen={authModal.isOpen}
         onClose={() => setAuthModal({ isOpen: false, view: 'login' })}

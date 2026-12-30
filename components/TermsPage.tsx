@@ -49,7 +49,7 @@ export const TermsPage: React.FC<TermsPageProps> = ({ onClose }) => {
           },
           {
             title: '3. Accounts',
-            content: 'You are responsible for keeping your account credentials secure\nOne account per person. Creating multiple accounts to evade bans is prohibited\nSeller accounts require admin approval before posting listings',
+            content: 'You are responsible for keeping your account credentials secure\nOne account per person. Creating multiple accounts to evade bans is prohibited\nAny account can sell by posting listings in line with these terms',
           },
           {
             title: '4. Listings',

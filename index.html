@@ -11,7 +11,7 @@
     <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png" />
     <link rel="apple-touch-icon" sizes="512x512" href="/icon-512.png" />
     <link rel="manifest" href="/site.webmanifest" />
-    <meta name="theme-color" content="#16a34a" />
+    <meta name="theme-color" content="#0f172a" />
 
     <!-- ── Viewport — zoom disabled ── -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
@@ -32,10 +32,21 @@
     <meta name="twitter:description" content="Buy and sell anything in Nigeria. Nationwide delivery." />
     <meta name="twitter:image" content="/icon-512.png" />
 
+    <!-- ── Telegram Mini App SDK (no-op on the normal website) ── -->
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+
+    <!-- ── Fonts: Plus Jakarta Sans (NairaBulk brand typeface) ── -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
     <!-- ── Tailwind ── -->
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
-      tailwind.config = { darkMode: 'class' }
+      tailwind.config = {
+        darkMode: 'class',
+        theme: { extend: { fontFamily: { sans: ["'Plus Jakarta Sans'", "'Segoe UI'", 'sans-serif'] } } }
+      }
     </script>
 
     <!-- ── Theme (prevent flash) ── -->
@@ -57,7 +68,7 @@
       }
     </style>
   </head>
-  <body class="bg-gray-50 dark:bg-gray-900 text-gray-800 dark:text-gray-200">
+  <body class="bg-[#F4F2ED] dark:bg-gray-900 text-gray-800 dark:text-gray-200" style="font-family: 'Plus Jakarta Sans', 'Segoe UI', sans-serif;">
     <div id="root"></div>
     <script type="module" src="/index.tsx"></script>
   </body>

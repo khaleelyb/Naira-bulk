@@ -61,20 +61,20 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = ({ categories, sele
                 onClick={() => setSelectedCategory(category)}
                 className={`flex flex-col items-center justify-start gap-1.5 px-1 py-2.5 rounded-xl text-center transition-all duration-200 group ${
                   isActive
-                    ? 'bg-green-50 dark:bg-green-900/20 ring-2 ring-green-400 dark:ring-green-500'
+                    ? 'bg-indigo-50 dark:bg-indigo-900/20 ring-2 ring-indigo-400 dark:ring-indigo-500'
                     : 'hover:bg-gray-50 dark:hover:bg-gray-800'
                 }`}
               >
                 <div className={`w-9 h-9 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center transition-all duration-200 text-xl sm:text-2xl shadow-sm ${
                   isActive
-                    ? 'bg-green-500 shadow-green-200 dark:shadow-green-900/50 scale-105'
-                    : 'bg-gray-100 dark:bg-gray-800 group-hover:bg-green-100 dark:group-hover:bg-green-900/20 group-hover:scale-105'
+                    ? 'bg-indigo-500 shadow-indigo-200 dark:shadow-indigo-900/50 scale-105'
+                    : 'bg-gray-100 dark:bg-gray-800 group-hover:bg-indigo-100 dark:group-hover:bg-indigo-900/20 group-hover:scale-105'
                 }`}>
                   {emoji}
                 </div>
                 <span className={`text-[9px] sm:text-[10px] font-medium leading-tight line-clamp-2 w-full px-0.5 ${
                   isActive
-                    ? 'text-green-600 dark:text-green-400'
+                    ? 'text-indigo-600 dark:text-indigo-400'
                     : 'text-gray-500 dark:text-gray-400 group-hover:text-gray-700 dark:group-hover:text-gray-300'
                 }`}>
                   {category}
@@ -89,15 +89,15 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = ({ categories, sele
               onClick={() => setShowAll(v => !v)}
               className="flex flex-col items-center justify-start gap-1.5 px-1 py-2.5 rounded-xl text-center hover:bg-gray-50 dark:hover:bg-gray-800 transition-all duration-200 group"
             >
-              <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-gray-100 dark:bg-gray-800 flex items-center justify-center group-hover:bg-green-100 dark:group-hover:bg-green-900/20 group-hover:scale-105 transition-all duration-200">
+              <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-gray-100 dark:bg-gray-800 flex items-center justify-center group-hover:bg-indigo-100 dark:group-hover:bg-indigo-900/20 group-hover:scale-105 transition-all duration-200">
                 <svg
-                  className={`w-4 h-4 text-gray-500 dark:text-gray-400 group-hover:text-green-500 transition-transform duration-300 ${showAll ? 'rotate-180' : ''}`}
+                  className={`w-4 h-4 text-gray-500 dark:text-gray-400 group-hover:text-indigo-500 transition-transform duration-300 ${showAll ? 'rotate-180' : ''}`}
                   fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor"
                 >
                   <path strokeLinecap="round" strokeLinejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" />
                 </svg>
               </div>
-              <span className="text-[9px] sm:text-[10px] font-medium text-green-500 dark:text-green-400 leading-tight">
+              <span className="text-[9px] sm:text-[10px] font-medium text-indigo-500 dark:text-indigo-400 leading-tight">
                 {showAll ? 'Less' : `+${categories.length - PREVIEW_COUNT} more`}
               </span>
             </button>

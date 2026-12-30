@@ -30,7 +30,6 @@ interface ProfilePageProps {
   onDeleteProduct: (productId: string) => void;
   theme: Theme;
   setTheme: (theme: Theme) => void;
-  onSetPin: () => void;
   onChangePassword: (currentPassword: string, newPassword: string) => Promise<boolean>;
   onImportProducts: (items: Omit<Product, 'id'>[]) => Promise<{ created: number; skipped: number }>;
 }
@@ -59,7 +58,7 @@ const ThemeSelector: React.FC<{ theme: Theme; setTheme: (t: Theme) => void }> = 
 export const ProfilePage: React.FC<ProfilePageProps> = ({
   currentUser, onLogout, onUpdateProfilePicture, setActivePage,
   userProducts, onMessageSeller, savedProductIds, onToggleSave,
-  onSelectProduct, onEditProduct, onDeleteProduct, theme, setTheme, onSetPin,
+  onSelectProduct, onEditProduct, onDeleteProduct, theme, setTheme,
   onChangePassword, onImportProducts,
 }) => {
   const [newImagePreview, setNewImagePreview] = useState<string | null>(null);
@@ -94,8 +93,8 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
     }
   };
 
-  const isSeller = currentUser.isApprovedSeller && !currentUser.isAdmin;
   const isAdmin = currentUser.isAdmin;
+  const isSeller = !isAdmin;
   const listingCategories = Array.from(new Set([...CATEGORIES, ...userProducts.map(p => p.category)]));
   const filteredUserProducts = listingCategoryFilter === 'All'
     ? userProducts
@@ -282,7 +281,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               <img
                 src={newImagePreview || currentUser.profilePicture}
                 alt={currentUser.name}
-                className="w-24 h-24 rounded-2xl object-cover shadow-lg ring-4 ring-green-50 dark:ring-green-900/20"
+                className="w-24 h-24 rounded-2xl object-cover shadow-lg ring-4 ring-indigo-50 dark:ring-indigo-900/20"
               />
               <button
                 onClick={() => fileInputRef.current?.click()}
@@ -297,7 +296,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               <div className="flex items-center gap-2 mb-3">
                 <button
                   onClick={() => { onUpdateProfilePicture(newImagePreview); setNewImagePreview(null); }}
-                  className="bg-green-500 text-white text-sm font-semibold px-4 py-1.5 rounded-xl hover:bg-green-600 transition-colors"
+                  className="bg-indigo-500 text-white text-sm font-semibold px-4 py-1.5 rounded-xl hover:bg-indigo-600 transition-colors"
                 >
                   Save Photo
                 </button>
@@ -318,7 +317,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
 
             <div className="flex items-center gap-2 mt-2 flex-wrap justify-center">
               {isAdmin && (
-                <span className="flex items-center gap-1 bg-gradient-to-r from-red-500 to-green-500 text-white text-xs font-bold px-2.5 py-1 rounded-full shadow-sm">
+                <span className="flex items-center gap-1 bg-gradient-to-r from-red-500 to-indigo-500 text-white text-xs font-bold px-2.5 py-1 rounded-full shadow-sm">
                   <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" />
                   </svg>
@@ -326,11 +325,11 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                 </span>
               )}
               {isSeller && (
-                <span className="flex items-center gap-1 bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 text-xs font-bold px-2.5 py-1 rounded-full">
+                <span className="flex items-center gap-1 bg-indigo-100 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-400 text-xs font-bold px-2.5 py-1 rounded-full">
                   <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 21v-7.5a.75.75 0 0 1 .75-.75h3a.75.75 0 0 1 .75.75V21m-4.5 0H2.36m11.14 0H18m0 0h3.64m-1.39 0V9.349M3.75 21V9.349m0 0a3.001 3.001 0 0 0 3.75-.615A2.993 2.993 0 0 0 9.75 9.75c.896 0 1.7-.393 2.25-1.016a2.993 2.993 0 0 0 2.25 1.016c.896 0 1.7-.393 2.25-1.015a3.001 3.001 0 0 0 3.75.614m-16.5 0a3.004 3.004 0 0 1-.621-4.72l1.189-1.19A1.5 1.5 0 0 1 5.378 3h13.243a1.5 1.5 0 0 1 1.06.44l1.19 1.189a3 3 0 0 1-.621 4.72M6.75 18h3.75a.75.75 0 0 0 .75-.75V13.5a.75.75 0 0 0-.75-.75H6.75a.75.75 0 0 0-.75.75v3.75c0 .414.336.75.75.75Z" />
                   </svg>
-                  Approved Seller
+                  Seller
                 </span>
               )}
             </div>
@@ -353,7 +352,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             onClick={() => setActivePage('admin')}
             className="w-full flex items-center gap-3 p-4 bg-gradient-to-r from-gray-900 to-gray-800 dark:from-gray-800 dark:to-gray-900 text-white rounded-2xl hover:from-gray-800 hover:to-gray-700 transition-all shadow-lg group"
           >
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-red-500 to-green-500 flex items-center justify-center flex-shrink-0 shadow-md">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-red-500 to-indigo-500 flex items-center justify-center flex-shrink-0 shadow-md">
               <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" />
               </svg>
@@ -368,11 +367,33 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
           </button>
         )}
 
+        {/* Safe Deal (buyer protection) */}
+        <button
+          onClick={() => setActivePage('orders')}
+          className="w-full flex items-center gap-3 p-4 bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 hover:border-indigo-200 dark:hover:border-indigo-800/60 transition-all shadow-sm group text-left"
+        >
+          <div className="w-10 h-10 rounded-xl bg-[#EEF2FF] dark:bg-indigo-900/20 flex items-center justify-center flex-shrink-0">
+            <svg className="w-5 h-5 text-[#4338CA]" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" />
+            </svg>
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="font-bold text-[14px] text-gray-900 dark:text-white flex items-center gap-1.5">
+              Safe Deal
+              <span className="text-[9.5px] font-bold uppercase tracking-wide bg-[#EEF2FF] dark:bg-indigo-900/20 text-[#4338CA] px-1.5 py-0.5 rounded">Protected</span>
+            </p>
+            <p className="text-[11.5px] text-gray-400 mt-0.5">Track your orders, payments & confirm delivery</p>
+          </div>
+          <svg className="w-4 h-4 text-gray-300 dark:text-gray-600 group-hover:text-[#4338CA] transition-colors flex-shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
+          </svg>
+        </button>
+
         {/* Seller Orders Button */}
-        {isSeller && (
+        {(isSeller || isAdmin) && (
           <button
             onClick={() => setActivePage('seller-orders')}
-            className="w-full flex items-center gap-3 p-4 bg-gradient-to-r from-green-600 to-emerald-500 text-white rounded-2xl hover:from-green-700 hover:to-emerald-600 transition-all shadow-lg shadow-green-200 dark:shadow-green-900/30 group"
+            className="w-full flex items-center gap-3 p-4 bg-gradient-to-r from-[#0F172A] to-[#4338CA] text-white rounded-2xl hover:from-[#1E293B] hover:to-[#3730A3] transition-all shadow-lg shadow-indigo-200 dark:shadow-indigo-900/30 group"
           >
             <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center flex-shrink-0">
               <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
@@ -381,9 +402,9 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             </div>
             <div className="flex-1 text-left">
               <p className="font-bold text-sm">My Store Orders</p>
-              <p className="text-xs text-green-100">View buyer details, confirm deliveries & more</p>
+              <p className="text-xs text-indigo-100">View buyer details, confirm deliveries &amp; more</p>
             </div>
-            <svg className="w-4 h-4 text-green-200 group-hover:text-white transition-colors" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor">
+            <svg className="w-4 h-4 text-indigo-200 group-hover:text-white transition-colors" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
             </svg>
           </button>
@@ -400,26 +421,6 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               <Icon name="pencil" className="w-4 h-4 text-blue-500" />
             </div>
             <span className="flex-1 text-sm font-medium text-gray-700 dark:text-gray-300">Edit Profile</span>
-            <Icon name="chevron-right" className="w-4 h-4 text-gray-300 dark:text-gray-600" />
-          </button>
-
-          <button
-            onClick={onSetPin}
-            className="w-full flex items-center gap-3 px-4 py-3.5 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors text-left"
-          >
-            <div className="w-8 h-8 rounded-xl bg-green-50 dark:bg-green-900/20 flex items-center justify-center flex-shrink-0">
-              <svg className="w-4 h-4 text-green-500" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
-              </svg>
-            </div>
-            <div className="flex-1">
-              <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                {currentUser.pin ? 'Change PIN' : 'Set PIN'}
-              </span>
-              <p className="text-xs text-gray-400 mt-0.5">
-                {currentUser.pin ? 'Update your 4-digit login PIN' : 'Add a PIN to secure your account'}
-              </p>
-            </div>
             <Icon name="chevron-right" className="w-4 h-4 text-gray-300 dark:text-gray-600" />
           </button>
 
@@ -445,8 +446,8 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             onClick={() => setShowHelp(true)}
             className="w-full flex items-center gap-3 px-4 py-3.5 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors text-left"
           >
-            <div className="w-8 h-8 rounded-xl bg-green-50 dark:bg-green-900/20 flex items-center justify-center flex-shrink-0">
-              <svg className="w-4 h-4 text-green-500" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+            <div className="w-8 h-8 rounded-xl bg-indigo-50 dark:bg-indigo-900/20 flex items-center justify-center flex-shrink-0">
+              <svg className="w-4 h-4 text-indigo-500" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M9.879 7.519c1.171-1.025 3.071-1.025 4.242 0 1.172 1.025 1.172 2.687 0 3.712-.203.179-.43.326-.67.442-.745.361-1.45.999-1.45 1.827v.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9 5.25h.008v.008H12v-.008Z" />
               </svg>
             </div>
@@ -455,7 +456,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
           </button>
         </div>
 
-        {/* ── Bulk Import Products (approved sellers + admins only) ── */}
+        {/* ── Bulk Import Products (available to every seller) ── */}
         {(isSeller || isAdmin) && (
           <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-2xl p-5">
 
@@ -481,7 +482,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                 <select
                   value={bulkCategoryChoice}
                   onChange={e => setBulkCategoryChoice(e.target.value)}
-                  className="w-full px-3 py-2.5 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-gray-700 dark:text-gray-300 focus:outline-none focus:ring-2 focus:ring-green-400"
+                  className="w-full px-3 py-2.5 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-gray-700 dark:text-gray-300 focus:outline-none focus:ring-2 focus:ring-indigo-400"
                 >
                   <option value="__auto__">Auto-detect from file</option>
                   {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
@@ -502,8 +503,8 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                         onClick={() => setImportPriceIncreasePct(pct)}
                         className={`text-xs font-semibold px-2.5 py-1.5 rounded-lg transition-colors border ${
                           importPriceIncreasePct === pct
-                            ? 'bg-green-500 text-white border-green-500'
-                            : 'bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:border-green-300'
+                            ? 'bg-indigo-500 text-white border-indigo-500'
+                            : 'bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:border-indigo-300'
                         }`}
                       >
                         {pct === 0 ? '0%' : `+${pct}%`}
@@ -514,7 +515,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                     type="number" min={0} max={200} step={1}
                     value={importPriceIncreasePct}
                     onChange={e => setImportPriceIncreasePct(Math.max(0, Math.round(Number(e.target.value))))}
-                    className="w-16 px-2 py-1.5 text-xs bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-1 focus:ring-green-400"
+                    className="w-16 px-2 py-1.5 text-xs bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-1 focus:ring-indigo-400"
                     placeholder="%"
                   />
                 </div>
@@ -534,8 +535,8 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                         onClick={() => setImportPriceIncreaseNaira(amt)}
                         className={`text-xs font-semibold px-2.5 py-1.5 rounded-lg transition-colors border ${
                           importPriceIncreaseNaira === amt
-                            ? 'bg-green-500 text-white border-green-500'
-                            : 'bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:border-green-300'
+                            ? 'bg-indigo-500 text-white border-indigo-500'
+                            : 'bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:border-indigo-300'
                         }`}
                       >
                         {amt === 0 ? '₦0' : `+₦${amt}`}
@@ -546,7 +547,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                     type="number" min={0} step={100}
                     value={importPriceIncreaseNaira}
                     onChange={e => setImportPriceIncreaseNaira(Math.max(0, Math.round(Number(e.target.value))))}
-                    className="w-20 px-2 py-1.5 text-xs bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-1 focus:ring-green-400"
+                    className="w-20 px-2 py-1.5 text-xs bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-1 focus:ring-indigo-400"
                     placeholder="₦"
                   />
                 </div>
@@ -585,7 +586,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               {importMessage && (
                 <div className={`flex items-center gap-2 text-sm px-3 py-2 rounded-xl border ${
                   importMessage.startsWith('Imported')
-                    ? 'bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-400 border-green-200 dark:border-green-800'
+                    ? 'bg-indigo-50 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800'
                     : 'bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 border-red-200 dark:border-red-800'
                 }`}>
                   {importMessage.startsWith('Imported')
@@ -612,11 +613,11 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
 
         {/* Privacy & Terms */}
         <div className="flex items-center justify-center gap-4 pt-2 pb-4">
-          <button onClick={() => setShowPrivacy(true)} className="text-xs text-gray-400 hover:text-green-500 dark:hover:text-green-400 transition-colors">
+          <button onClick={() => setShowPrivacy(true)} className="text-xs text-gray-400 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors">
             Privacy Policy
           </button>
           <span className="text-gray-200 dark:text-gray-700">·</span>
-          <button onClick={() => setShowTerms(true)} className="text-xs text-gray-400 hover:text-green-500 dark:hover:text-green-400 transition-colors">
+          <button onClick={() => setShowTerms(true)} className="text-xs text-gray-400 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors">
             Terms of Service
           </button>
         </div>
@@ -630,7 +631,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             <select
               value={listingCategoryFilter}
               onChange={e => setListingCategoryFilter(e.target.value)}
-              className="px-3 py-2 text-sm bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl text-gray-700 dark:text-gray-300 focus:outline-none focus:ring-2 focus:ring-green-400"
+              className="px-3 py-2 text-sm bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl text-gray-700 dark:text-gray-300 focus:outline-none focus:ring-2 focus:ring-indigo-400"
             >
               <option value="All">All Categories</option>
               {listingCategories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
