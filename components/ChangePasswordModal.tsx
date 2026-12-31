@@ -44,7 +44,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
     setError('');
 
     if (!currentPassword.trim()) { setError('Please enter your current password.'); return; }
-    if (newPassword.length < 4) { setError('New password must be at least 4 characters.'); return; }
+    if (newPassword.length < 8) { setError('New password must be at least 8 characters.'); return; }
     if (newPassword !== confirmPassword) { setError('New passwords do not match.'); return; }
     if (newPassword === currentPassword) { setError('New password must be different from current password.'); return; }
 
@@ -124,7 +124,8 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
                     type={showNew ? 'text' : 'password'}
                     value={newPassword}
                     onChange={e => { setNewPassword(e.target.value); setError(''); }}
-                    placeholder="At least 4 characters"
+                    placeholder="At least 8 characters"
+                    minLength={8}
                     className="w-full pl-3 pr-10 py-2.5 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-sm text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-orange-400 focus:border-orange-400 transition-all"
                   />
                   <EyeButton show={showNew} toggle={() => setShowNew(v => !v)} />

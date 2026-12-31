@@ -2,15 +2,7 @@
 
 ## 1. Database migration
 
-Run this in Supabase SQL Editor:
-
-```sql
-alter table public.users add column if not exists telegram_id bigint unique;
-alter table public.users add column if not exists telegram_username text;
-alter table public.users add column if not exists is_admin boolean default false;
-
-create index if not exists users_telegram_id_idx on public.users (telegram_id);
-```
+For a new project, run `supabase/migrations/20261231000000_marketplace_schema.sql` in the Supabase SQL Editor first. It creates the Telegram profile columns and the auth-user profile trigger used by the app.
 
 ## 2. Supabase secrets
 
@@ -20,7 +12,7 @@ supabase secrets set ADMIN_TELEGRAM_IDS=123456789,987654321
 supabase secrets set PAYSTACK_SECRET_KEY=<paystack-secret>
 ```
 
-`ADMIN_TELEGRAM_IDS` is optional. Telegram numeric user IDs, not usernames, are used.
+`ADMIN_TELEGRAM_IDS` is optional. Telegram numeric user IDs, not usernames, are used. The Telegram auth function exchanges Telegram's validated init data for a one-time Supabase Auth magic-link token; keep the function deployed with `--no-verify-jwt` so Telegram can call it before a session exists.
 
 ## 3. Deploy edge functions
 
