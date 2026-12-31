@@ -33,6 +33,7 @@ import {
 } from './services/paymentService';
 import { SellerOrdersPage } from './components/SellerOrdersPage';
 import { ALL_NIGERIA } from './constants';
+import { applyAdminGate } from './utils/admin';
 import { canTransitionOrder, isAutoReleasableOrder, ORDER_STATUS_LABELS } from './utils/orderStatus';
 import {
   initTelegramWebApp,
@@ -501,8 +502,25 @@ useEffect(() => {
 
   // --- AUTH ---
  const handleLogin = async (data: AuthData) => {
+   const identifier = data.email.trim();
+   let loginEmail = identifier;
+
+   // Usernames are resolved to the account email only when the password matches
+   // the Auth bcrypt hash (the RPC returns null otherwise).
+   if (!identifier.includes('@')) {
+     const { data: resolvedEmail, error: resolveError } = await supabase.rpc('login_email_for_username', {
+       p_username: identifier,
+       p_password: data.password,
+     });
+     if (resolveError || typeof resolvedEmail !== 'string' || !resolvedEmail) {
+       showToast('Invalid username or password.');
+       return;
+     }
+     loginEmail = resolvedEmail;
+   }
+
    const { data: authData, error } = await supabase.auth.signInWithPassword({
-     email: data.email,
+     email: loginEmail,
      password: data.password,
    });
    if (error || !authData.user) {
@@ -581,7 +599,7 @@ const handleRegister = async (data: AuthData) => {
       telegramUsername: normalizedTelegramUsername,
     });
     if (ok) {
-      const u = { ...currentUser, name, username: normalizedUsername, phone: phone || undefined, bio: bio || undefined, telegramUsername: normalizedTelegramUsername };
+      const u = applyAdminGate({ ...currentUser, name, username: normalizedUsername, phone: phone || undefined, bio: bio || undefined, telegramUsername: normalizedTelegramUsername });
       setCurrentUser(u); setUsers(users.map(x => x.id === currentUser.id ? u : x));
       showToast('Profile updated!');
     } else showToast('Error updating profile.');

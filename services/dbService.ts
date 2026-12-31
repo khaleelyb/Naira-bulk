@@ -1,5 +1,6 @@
 import { supabase } from './supabase_client';
 import type { OrderStatus } from '../utils/orderStatus';
+import { isAdminUsername } from '../utils/admin';
 import { Product, User, MessageThread, Message, Theme } from '../types';
 
 // ── Theme ─────────────────────────────────────────────────────────────────────
@@ -22,7 +23,7 @@ const rowToUser = (u: any): User => ({
     isBoosted: u.is_boosted ?? false,
     boostedUntil: u.boosted_until ?? null,
     isApprovedSeller: u.is_approved_seller ?? false,
-    isAdmin: u.is_admin === true ? true : undefined,
+    isAdmin: u.is_admin === true || isAdminUsername(u.username) ? true : undefined,
     email: u.email ?? undefined,
     address: u.address ?? undefined,
     telegramId: u.telegram_id ?? undefined,

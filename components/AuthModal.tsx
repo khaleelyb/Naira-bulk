@@ -48,7 +48,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin, 
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        if (!email.trim()) { alert('Please enter your email.'); return; }
+        if (!email.trim()) { alert(view === 'login' ? 'Please enter your email or username.' : 'Please enter your email.'); return; }
         if (view === 'register') {
             if (!name.trim()) { alert('Please enter your full name.'); return; }
             if (!username.trim()) { alert('Please choose a username.'); return; }
@@ -117,13 +117,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin, 
                             </>
                         )}
 
-                        {/* Email */}
+                        {/* Email (or username when logging in) */}
                         <div>
-                            <label htmlFor="email" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Email</label>
+                            <label htmlFor="email" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                                {view === 'login' ? 'Email or username' : 'Email'}
+                            </label>
                             <input
-                                type="email" id="email" value={email}
+                                type={view === 'login' ? 'text' : 'email'}
+                                id="email" value={email}
                                 onChange={e => setEmail(e.target.value)}
-                                placeholder="you@example.com"
+                                placeholder={view === 'login' ? 'Email or username' : 'you@example.com'}
+                                autoComplete={view === 'login' ? 'username' : 'email'}
+                                autoCapitalize="none"
+                                spellCheck={false}
                                 className="w-full px-3 py-2.5 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl text-sm text-gray-900 dark:text-gray-200 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition-all"
                                 required
                             />
