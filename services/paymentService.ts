@@ -30,6 +30,58 @@ export interface PaymentVerifyResult {
   orderId?: string;
 }
 
+export interface PendingPayment {
+  reference: string;
+  orderId: string;
+  userId: string;
+  createdAt: number;
+}
+
+const PENDING_PAYMENTS_KEY = 'nairabulk-pending-payments';
+const PENDING_MAX_AGE_MS = 30 * 60 * 1000;
+
+const writePendingPayments = (payments: PendingPayment[]): void => {
+  try {
+    if (payments.length) localStorage.setItem(PENDING_PAYMENTS_KEY, JSON.stringify(payments));
+    else localStorage.removeItem(PENDING_PAYMENTS_KEY);
+  } catch {
+    /* localStorage can be unavailable in private or restricted WebViews. */
+  }
+};
+
+export const getPendingPayments = (userId?: string): PendingPayment[] => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PENDING_PAYMENTS_KEY) || '[]');
+    if (!Array.isArray(raw)) return [];
+    const now = Date.now();
+    const valid = raw.filter((p: any): p is PendingPayment =>
+      p &&
+      typeof p.reference === 'string' &&
+      typeof p.orderId === 'string' &&
+      typeof p.userId === 'string' &&
+      typeof p.createdAt === 'number' &&
+      now - p.createdAt < PENDING_MAX_AGE_MS
+    );
+    if (valid.length !== raw.length) writePendingPayments(valid);
+    return userId ? valid.filter(p => p.userId === userId) : valid;
+  } catch {
+    return [];
+  }
+};
+
+export const addPendingPayment = (
+  reference: string,
+  orderId: string,
+  userId: string
+): void => {
+  const existing = getPendingPayments().filter(p => p.reference !== reference);
+  writePendingPayments([...existing, { reference, orderId, userId, createdAt: Date.now() }]);
+};
+
+export const removePendingPayment = (reference: string): void => {
+  writePendingPayments(getPendingPayments().filter(p => p.reference !== reference));
+};
+
 export const initiatePayment = async (
   params: InitiatePaymentParams
 ): Promise<PaymentInitResult | null> => {

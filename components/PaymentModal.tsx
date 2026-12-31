@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Product, User } from '../types';
-import { initiatePayment, verifyPayment } from '../services/paymentService';
+import { initiatePayment, verifyPayment, addPendingPayment } from '../services/paymentService';
 import { Icon } from './Icon';
 import { NIGERIA_STATES } from '../constants';
 import { isTelegramMiniApp, openExternalLink, getTelegramMiniAppUrl } from '../services/telegram';
@@ -59,8 +59,22 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   // Keep latest callbacks in refs so Paystack closure always sees fresh values
   const onSuccessRef = useRef(onPaymentSuccess);
   const onSaveRef    = useRef(onSaveBuyerDetails);
+  const externalPaymentRef = useRef('');
   useEffect(() => { onSuccessRef.current = onPaymentSuccess; }, [onPaymentSuccess]);
   useEffect(() => { onSaveRef.current    = onSaveBuyerDetails; }, [onSaveBuyerDetails]);
+
+  useEffect(() => {
+    const handlePaymentConfirmed = (event: Event) => {
+      const references = (event as CustomEvent<{ references?: string[] }>).detail?.references ?? [];
+      const ref = externalPaymentRef.current;
+      if (!ref || !references.includes(ref)) return;
+      setSuccessRef(ref);
+      setErrorMsg('');
+      setStep('success');
+    };
+    window.addEventListener('nairabulk:payment-confirmed', handlePaymentConfirmed);
+    return () => window.removeEventListener('nairabulk:payment-confirmed', handlePaymentConfirmed);
+  }, []);
 
   useEffect(() => {
     loadPaystackScript();
@@ -77,6 +91,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         setName(currentUser.name ?? '');
         setPhone(currentUser.phone ?? '');
         setSuccessRef('');
+        externalPaymentRef.current = '';
       }, 300);
     }
   }, [isOpen, currentUser]);
@@ -128,6 +143,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         setStep('form');
         return;
       }
+
+      addPendingPayment(result.reference, result.orderId, currentUser.id);
+      externalPaymentRef.current = result.reference;
+      window.dispatchEvent(new Event('nairabulk:pending-payment'));
 
       onSaveRef.current?.(capturedEmail, fullAddress, capturedPhone, capturedName);
       setStep('processing');

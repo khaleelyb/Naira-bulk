@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { Header } from './components/Header';
 import { HomePage } from './components/HomePage';
 import { BuyerOrdersPage } from './components/BuyerOrdersPage';
@@ -24,6 +24,13 @@ import type { Order } from './services/dbService'; // ADDED: Order type import
 import { isSupabaseConfigured } from './services/supabase_client';
 import { supabase } from './services/supabase_client';
 import { changeUserPassword } from './services/dbService';
+import {
+  addPendingPayment,
+  getPendingPayments,
+  removePendingPayment,
+  verifyPayment,
+  type PendingPayment,
+} from './services/paymentService';
 import { SellerOrdersPage } from './components/SellerOrdersPage';
 import { ALL_NIGERIA } from './constants';
 import { canTransitionOrder, isAutoReleasableOrder, ORDER_STATUS_LABELS } from './utils/orderStatus';
@@ -76,6 +83,8 @@ const App: React.FC = () => {
   } | null>(null);
   const [authModal, setAuthModal] = useState<{ isOpen: boolean; view: 'login' | 'register' }>({ isOpen: false, view: 'login' });
   const [messageModal, setMessageModal] = useState<{ isOpen: boolean; product: Product | null }>({ isOpen: false, product: null });
+  const [pendingPayments, setPendingPayments] = useState<PendingPayment[]>([]);
+  const paymentReturnRef = useRef<string | null>(null);
 
   // Telegram Mini App: initialize once and silently authenticate with signed initData.
   useEffect(() => {
@@ -98,6 +107,131 @@ const App: React.FC = () => {
     silentLogin();
     return () => { cancelled = true; };
   }, []);
+
+  const refreshMarketplaceData = useCallback(async () => {
+    try {
+      const [productsData, usersData, threadsData, ordersData] = await Promise.all([
+        db.getProducts(), db.getUsers(), db.getThreads(), db.getOrders(),
+      ]);
+      setProducts(productsData);
+      setUsers(usersData);
+      setThreads(threadsData);
+      setOrders(ordersData);
+      if (currentUser?.id) {
+        const [savedIds, freshUser] = await Promise.all([
+          db.getSavedProductIds(currentUser.id),
+          db.getUser(currentUser.id),
+        ]);
+        setSavedProductIds(savedIds);
+        if (freshUser) {
+          setCurrentUser(prev => (prev && prev.id === freshUser.id ? freshUser : prev));
+        }
+      }
+    } catch (err) {
+      console.error('refreshMarketplaceData:', err);
+    }
+  }, [currentUser?.id]);
+
+  const reconcilePendingPayments = useCallback(async () => {
+    if (!currentUser?.id) return;
+    const pending = getPendingPayments(currentUser.id);
+    if (!pending.length) {
+      setPendingPayments(prev => (prev.length ? [] : prev));
+      return;
+    }
+
+    const confirmedRefs: string[] = [];
+    let changed = false;
+    for (const payment of pending) {
+      const result = await verifyPayment(payment.reference);
+      if (!result) continue;
+      if (result.status === 'success') {
+        removePendingPayment(payment.reference);
+        confirmedRefs.push(payment.reference);
+        changed = true;
+      } else if (['failed', 'abandoned', 'reversed'].includes(result.status)) {
+        removePendingPayment(payment.reference);
+        changed = true;
+      }
+    }
+
+    if (!changed) return;
+    setPendingPayments(getPendingPayments(currentUser.id));
+    await refreshMarketplaceData();
+    if (confirmedRefs.length) {
+      setToast({ message: 'Payment confirmed — your order is now marked as Paid.', id: Date.now() });
+      window.dispatchEvent(new CustomEvent('nairabulk:payment-confirmed', {
+        detail: { references: confirmedRefs },
+      }));
+    }
+  }, [currentUser?.id, refreshMarketplaceData]);
+
+  useEffect(() => {
+    const syncPendingPayments = () => setPendingPayments(getPendingPayments(currentUser?.id));
+    syncPendingPayments();
+    window.addEventListener('nairabulk:pending-payment', syncPendingPayments);
+    return () => window.removeEventListener('nairabulk:pending-payment', syncPendingPayments);
+  }, [currentUser?.id]);
+
+  // Paystack hosted checkout returns via ?payment_reference=... in the browser.
+  // Remember it before clearing the URL; verify once the user is signed in.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const reference = url.searchParams.get('payment_reference');
+    if (!reference) return;
+    paymentReturnRef.current = reference;
+    url.searchParams.delete('payment_reference');
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  }, []);
+
+  useEffect(() => {
+    const reference = paymentReturnRef.current;
+    if (!reference || !currentUser?.id) return;
+    paymentReturnRef.current = null;
+    addPendingPayment(reference, '', currentUser.id);
+    setPendingPayments(getPendingPayments(currentUser.id));
+    window.dispatchEvent(new Event('nairabulk:pending-payment'));
+  }, [currentUser?.id]);
+
+  // Reconcile after returning from the external Paystack window or reconnecting.
+  useEffect(() => {
+    let inFlight = false;
+    let lastRun = 0;
+    const refreshOnReturn = () => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (inFlight || now - lastRun < 1500) return;
+      lastRun = now;
+      inFlight = true;
+      void Promise.allSettled([refreshMarketplaceData(), reconcilePendingPayments()])
+        .finally(() => { inFlight = false; });
+    };
+    document.addEventListener('visibilitychange', refreshOnReturn);
+    window.addEventListener('focus', refreshOnReturn);
+    window.addEventListener('pageshow', refreshOnReturn);
+    window.addEventListener('online', refreshOnReturn);
+    const wa = window.Telegram?.WebApp;
+    wa?.onEvent?.('activated', refreshOnReturn);
+    return () => {
+      document.removeEventListener('visibilitychange', refreshOnReturn);
+      window.removeEventListener('focus', refreshOnReturn);
+      window.removeEventListener('pageshow', refreshOnReturn);
+      window.removeEventListener('online', refreshOnReturn);
+      wa?.offEvent?.('activated', refreshOnReturn);
+    };
+  }, [refreshMarketplaceData, reconcilePendingPayments]);
+
+  // While a hosted payment is pending, poll its status briefly until it settles.
+  useEffect(() => {
+    if (!currentUser?.id || pendingPayments.length === 0) return;
+    const check = () => {
+      if (document.visibilityState === 'hidden') return;
+      void reconcilePendingPayments();
+    };
+    check();
+    const timer = window.setInterval(check, 5000);
+    return () => window.clearInterval(timer);
+  }, [currentUser?.id, pendingPayments.length, reconcilePendingPayments]);
 
   useEffect(() => {
     let active = true;
@@ -297,7 +431,8 @@ useEffect(() => {
             prev.map(x =>
               x.id === p.id
                 ? { ...x, title: p.title, price: p.price, category: p.category,
-                    description: p.description,
+                    description: p.description, location: p.location, date: p.date,
+                    sellerId: p.seller_id,
                     images: (() => { try { const r = JSON.parse(p.image); return Array.isArray(r) ? r : [p.image]; } catch { return [p.image]; } })() }
                 : x
             )
