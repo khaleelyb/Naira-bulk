@@ -1,6 +1,7 @@
 import { supabase } from './supabase_client';
 import type { OrderStatus } from '../utils/orderStatus';
 import { isAdminUsername } from '../utils/admin';
+import { notifyTelegram } from './notificationService';
 import { Product, User, MessageThread, Message, Theme } from '../types';
 
 // ── Theme ─────────────────────────────────────────────────────────────────────
@@ -202,6 +203,7 @@ export const createMessage = async (message: Message, threadId: string): Promise
             .insert({ thread_id: threadId, sender_id: message.senderId, text: message.text, timestamp: message.timestamp })
             .select().single();
         if (error) throw error;
+        notifyTelegram({ type: 'message', threadId, messageId: data.id });
         return { id: data.id, senderId: data.sender_id, text: data.text, timestamp: data.timestamp };
     } catch (e) { console.error('createMessage:', e); return null; }
 };
@@ -277,6 +279,7 @@ export const updateOrderStatus = async (
       p_expected_status: expectedStatus ?? null,
     });
     if (error) throw error;
+    if (data === true) notifyTelegram({ type: 'order_status', orderId });
     return data === true;
   } catch (e) { console.error('updateOrderStatus:', e); return false; }
 };

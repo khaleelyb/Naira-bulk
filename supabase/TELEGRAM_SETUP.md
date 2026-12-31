@@ -9,19 +9,31 @@ For a new project, run `supabase/migrations/20261231000000_marketplace_schema.sq
 ```bash
 supabase secrets set TELEGRAM_BOT_TOKEN=<bot-token>
 supabase secrets set ADMIN_TELEGRAM_IDS=123456789,987654321
+supabase secrets set TELEGRAM_MINI_APP_URL=https://t.me/<bot_username>/<short_name>
 supabase secrets set PAYSTACK_SECRET_KEY=<paystack-secret>
 ```
 
 `ADMIN_TELEGRAM_IDS` is optional. Telegram numeric user IDs, not usernames, are used. The Telegram auth function exchanges Telegram's validated init data for a one-time Supabase Auth magic-link token. Keep JWT verification enabled for `telegram-auth` when the app uses the legacy anon key; the function validates Telegram's signed initData itself.
 
+`TELEGRAM_MINI_APP_URL` is optional and adds an "Open NairaBulk" button to notification DMs. A Telegram bot can only DM users who have started the bot; website/email accounts without a linked `telegram_id` are skipped automatically.
+
 ## 3. Deploy edge functions
 
 ```bash
 supabase functions deploy telegram-auth
+supabase functions deploy telegram-notify
+supabase functions deploy paystack-verify
 supabase functions deploy paystack-webhook --no-verify-jwt
 ```
 
-Keep JWT verification enabled for `paystack-charge` and `paystack-verify` when the app uses the legacy anon key. Disable it only for `paystack-webhook`, which authenticates requests with Paystack's HMAC signature.
+Keep JWT verification enabled for `telegram-auth`, `telegram-notify`, `paystack-charge`, and `paystack-verify` when the app uses the legacy anon key. Disable it only for `paystack-webhook`, which authenticates requests with Paystack's HMAC signature.
+
+`telegram-notify` sends Telegram DMs for:
+- new chat messages (notifies the other participant),
+- order status changes (shipped/delivered/completed/disputed/cancelled/success),
+- new disputes (notifies admin accounts that have a `telegram_id`, plus `ADMIN_TELEGRAM_IDS`).
+
+Payment confirmation notifications are sent directly from `paystack-verify` and `paystack-webhook` when an order transitions to `success`, so buyers and sellers are notified even if the app is closed.
 
 Keep `paystack-charge` and `paystack-verify` deployed. `paystack-charge` must return either `authorizationUrl` or `authorization_url`, and its Paystack initialize call must set a callback/return URL.
 

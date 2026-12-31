@@ -4,6 +4,84 @@
 
 import { createClient } from 'npm:@supabase/supabase-js@2.39.0';
 
+const escapeHtml = (value: unknown): string =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+const sendTelegram = async (chatId: string | number, text: string): Promise<void> => {
+  const token = Deno.env.get('TELEGRAM_BOT_TOKEN');
+  if (!token) return;
+
+  const payload: Record<string, unknown> = {
+    chat_id: chatId,
+    text,
+    parse_mode: 'HTML',
+    disable_web_page_preview: true,
+  };
+  const miniAppUrl = (Deno.env.get('TELEGRAM_MINI_APP_URL') ?? '').trim();
+  if (/^https?:\/\//i.test(miniAppUrl)) {
+    payload.reply_markup = {
+      inline_keyboard: [[{ text: 'Open NairaBulk', url: miniAppUrl }]],
+    };
+  }
+
+  try {
+    const response = await fetch('https://api.telegram.org/bot' + token + '/sendMessage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      console.error('Telegram sendMessage failed:', response.status, await response.text().catch(() => ''));
+    }
+  } catch (error) {
+    console.error('Telegram notification failed:', error);
+  }
+};
+
+const notifyPaidOrder = async (supabase: any, order: any): Promise<void> => {
+  try {
+    const ids = [order.buyer_id, order.seller_id].filter(Boolean);
+    if (!ids.length) return;
+
+    const { data: users } = await supabase
+      .from('users')
+      .select('id, name, telegram_id')
+      .in('id', ids);
+    const byId = new Map<string, any>((users ?? []).map((u: any) => [u.id, u]));
+
+    const amountValue = Number(order.amount);
+    const amount = Number.isFinite(amountValue)
+      ? amountValue.toLocaleString('en-NG', { maximumFractionDigits: 2 })
+      : String(order.amount ?? '');
+    const title = escapeHtml(order.product_title ?? 'your order');
+
+    const buyer = byId.get(order.buyer_id);
+    const seller = byId.get(order.seller_id);
+    const sends: Promise<void>[] = [];
+
+    if (buyer?.telegram_id) {
+      sends.push(sendTelegram(
+        buyer.telegram_id,
+        `✅ <b>Payment confirmed</b>\n\nYour payment of <b>₦${amount}</b> for <b>${title}</b> was successful. Your order is now marked as Paid and protected by Safe Deal.\n\nWe'll notify you when the seller ships it.`
+      ));
+    }
+    if (seller?.telegram_id) {
+      const buyerName = escapeHtml(order.buyer_name || buyer?.name || 'Customer');
+      sends.push(sendTelegram(
+        seller.telegram_id,
+        `🛒 <b>New paid order</b>\n\n<b>${title}</b>\nAmount: <b>₦${amount}</b>\nBuyer: ${buyerName}\n\nOpen NairaBulk to ship this order.`
+      ));
+    }
+
+    await Promise.all(sends);
+  } catch (error) {
+    console.error('notifyPaidOrder failed:', error);
+  }
+};
+
 Deno.serve(async req => {
   if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
 
@@ -35,7 +113,7 @@ Deno.serve(async req => {
     const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
     const { data: order, error: lookupError } = await supabase
       .from('orders')
-      .select('id, status, amount, currency')
+      .select('id, buyer_id, seller_id, product_title, buyer_name, status, amount, currency')
       .eq('korapay_reference', reference)
       .maybeSingle();
     if (lookupError) throw lookupError;
@@ -54,12 +132,17 @@ Deno.serve(async req => {
       return new Response('Payment mismatch', { status: 400 });
     }
 
-    const { error } = await supabase
+    const { data: updatedRows, error } = await supabase
       .from('orders')
       .update({ status: 'success', updated_at: new Date().toISOString() })
       .eq('id', order.id)
-      .in('status', ['pending', 'processing']);
+      .in('status', ['pending', 'processing'])
+      .select('id');
     if (error) throw error;
+
+    if (updatedRows && updatedRows.length > 0) {
+      await notifyPaidOrder(supabase, order);
+    }
 
     return new Response('ok', { status: 200 });
   } catch (error) {
