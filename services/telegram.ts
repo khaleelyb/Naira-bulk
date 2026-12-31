@@ -1,4 +1,5 @@
 import { supabase } from './supabase_client';
+import { getUser } from './dbService';
 import type { User } from '../types';
 
 // Minimal typings for the Telegram Mini App SDK (loaded from telegram.org in index.html).
@@ -48,7 +49,7 @@ const getWebApp = (): TelegramWebApp | null => {
 /**
  * True only when the page is running as a Telegram Mini App with signed initData.
  * In a normal browser (or Telegram's in-app browser opened from a link) initData is
- * empty, so the website keeps its regular username/password + Paystack Inline flow.
+ * empty, so the website keeps its regular email/password + Paystack Inline flow.
  */
 export const isTelegramMiniApp = (): boolean => {
   const wa = getWebApp();
@@ -146,7 +147,7 @@ export const openExternalLink = (url: string): void => {
 
 /**
  * Silent sign-in: sends Telegram's signed initData to the telegram-auth edge
- * function, which validates it and returns (or creates) the app user.
+ * function, which validates it and returns a one-time Supabase magic-link token.
  * Returns null on any failure so the caller can keep the user browsing as a guest.
  */
 export const loginWithTelegram = async (): Promise<User | null> => {
@@ -160,9 +161,18 @@ export const loginWithTelegram = async (): Promise<User | null> => {
       console.warn('[telegram-auth] sign-in failed:', error.message ?? error);
       return null;
     }
-    const user = (data as { user?: User } | null)?.user;
-    if (!user || !user.id || !user.username) return null;
-    return user;
+    const signIn = data as { email?: string; tokenHash?: string } | null;
+    if (!signIn?.email || !signIn.tokenHash) return null;
+    const { data: authData, error: authError } = await supabase.auth.verifyOtp({
+      email: signIn.email,
+      token_hash: signIn.tokenHash,
+      type: 'magiclink',
+    });
+    if (authError || !authData.user) {
+      console.warn('[telegram-auth] Supabase sign-in failed:', authError?.message);
+      return null;
+    }
+    return getUser(authData.user.id);
   } catch (err) {
     console.warn('[telegram-auth] unexpected error:', err);
     return null;

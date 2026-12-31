@@ -55,59 +55,17 @@ npm run build
 
 ## Supabase Setup
 
-Run this SQL in your Supabase SQL editor:
+For a **new Supabase project**, run `supabase/migrations/20261231000000_marketplace_schema.sql` in the Supabase SQL Editor. It creates the marketplace tables, indexes, profile trigger, order transition functions, storage buckets, realtime publication entries, and row-level security policies.
+
+The app uses Supabase Auth email/password accounts. Enable email/password under **Authentication → Providers**; if email confirmations are enabled, users must confirm before logging in. Passwords are handled by Supabase Auth and are never stored in `public.users`.
+
+To grant administrator access, first find the profile ID in `public.users`, then run this from the SQL Editor:
 
 ```sql
-create table public.users (
-  id uuid default gen_random_uuid() primary key,
-  name text not null,
-  username text not null unique,
-  profile_picture text not null,
-  phone text,
-  created_at timestamptz default now()
-);
-
-create table public.products (
-  id uuid default gen_random_uuid() primary key,
-  title text not null,
-  price numeric not null,
-  category text not null,
-  image text not null,
-  location text not null,
-  date text not null,
-  description text not null,
-  seller_id uuid references public.users(id),
-  created_at timestamptz default now()
-);
-
-create table public.saved_products (
-  id uuid default gen_random_uuid() primary key,
-  user_id uuid references public.users(id),
-  product_id uuid references public.products(id),
-  created_at timestamptz default now()
-);
-
-create table public.message_threads (
-  id uuid default gen_random_uuid() primary key,
-  product_id text not null,
-  product_title text not null,
-  participant1_id uuid references public.users(id),
-  participant2_id uuid references public.users(id),
-  last_message_timestamp bigint not null,
-  created_at timestamptz default now()
-);
-
-create table public.messages (
-  id uuid default gen_random_uuid() primary key,
-  thread_id uuid references public.message_threads(id),
-  sender_id uuid references public.users(id),
-  text text not null,
-  timestamp bigint not null,
-  created_at timestamptz default now()
-);
-
-alter publication supabase_realtime add table public.messages;
+update public.users set is_admin = true where id = '<profile-uuid>';
 ```
+
+The migration is for a fresh database. Existing users and plaintext passwords from older deployments are not automatically imported; use a deliberate account migration and password reset rather than copying those passwords into Supabase.
 
 ## Tech Stack
 

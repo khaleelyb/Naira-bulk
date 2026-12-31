@@ -4,8 +4,9 @@ import { Icon } from './Icon';
 import { generateAvatar } from '../utils/avatar';
 
 export interface AuthData {
+    email: string;
     username: string;
-    password?: string;
+    password: string;
     name?: string;
     profilePicture?: string;
 }
@@ -20,6 +21,7 @@ interface AuthModalProps {
 
 export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin, onRegister, initialView = 'login' }) => {
     const [view, setView] = useState(initialView);
+    const [email, setEmail] = useState('');
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
     const [name, setName] = useState('');
@@ -30,7 +32,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin, 
 
     useEffect(() => {
         if (!isOpen) {
-            setUsername(''); setPassword(''); setName('');
+            setEmail(''); setUsername(''); setPassword(''); setName('');
             setImagePreview(null); setShowPassword(false);
         }
     }, [isOpen]);
@@ -46,13 +48,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin, 
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        if (!username.trim()) { alert('Please enter a username.'); return; }
+        if (!email.trim()) { alert('Please enter your email.'); return; }
         if (view === 'register') {
             if (!name.trim()) { alert('Please enter your full name.'); return; }
-            if (!password.trim() || password.length < 4) { alert('Password must be at least 4 characters.'); return; }
-            onRegister({ username, password, name, profilePicture: imagePreview || generateAvatar(name) });
+            if (!username.trim()) { alert('Please choose a username.'); return; }
+            if (!password.trim() || password.length < 8) { alert('Password must be at least 8 characters.'); return; }
+            onRegister({ email: email.trim().toLowerCase(), username: username.trim(), password, name, profilePicture: imagePreview || generateAvatar(name) });
         } else {
-            onLogin({ username, password });
+            onLogin({ email: email.trim().toLowerCase(), username: '', password });
         }
     };
 
@@ -114,17 +117,31 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin, 
                             </>
                         )}
 
-                        {/* Username */}
+                        {/* Email */}
                         <div>
-                            <label htmlFor="username" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Email</label>
+                            <label htmlFor="email" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Email</label>
                             <input
-                                type="text" id="Email" value={username}
-                                onChange={e => setUsername(e.target.value)}
-                                placeholder="Enter your Email"
+                                type="email" id="email" value={email}
+                                onChange={e => setEmail(e.target.value)}
+                                placeholder="you@example.com"
                                 className="w-full px-3 py-2.5 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl text-sm text-gray-900 dark:text-gray-200 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition-all"
                                 required
                             />
                         </div>
+
+                        {view === 'register' && (
+                            <div>
+                                <label htmlFor="username" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Username</label>
+                                <input
+                                    type="text" id="username" value={username}
+                                    onChange={e => setUsername(e.target.value)}
+                                    placeholder="Choose a username"
+                                    autoComplete="username"
+                                    className="w-full px-3 py-2.5 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl text-sm text-gray-900 dark:text-gray-200 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition-all"
+                                    required
+                                />
+                            </div>
+                        )}
 
                         {/* Password */}
                         <div>
@@ -137,6 +154,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin, 
                                     id="password" value={password}
                                     onChange={e => setPassword(e.target.value)}
                                     placeholder="Enter your password"
+                                    autoComplete={view === 'register' ? 'new-password' : 'current-password'}
+                                    minLength={view === 'register' ? 8 : undefined}
                                     className="w-full pl-3 pr-10 py-2.5 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl text-sm text-gray-900 dark:text-gray-200 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition-all"
                                     required
                                 />

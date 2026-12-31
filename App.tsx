@@ -18,7 +18,6 @@ import { ShopProductsPage } from './components/ShopProductsPage';
 import { AdminDashboard } from './components/AdminDashboard';
 import { Toast } from './components/Toast';
 import { Product, User, Theme, Message, MessageThread, Page } from './types';
-import { generateAvatar } from './utils/avatar';
 import { ChatView } from './components/ChatView';
 import { MessageModal } from './components/MessageModal';
 import * as db from './services/dbService';
@@ -26,7 +25,6 @@ import type { Order } from './services/dbService'; // ADDED: Order type import
 import { isSupabaseConfigured } from './services/supabase_client';
 import { supabase } from './services/supabase_client';
 import { changeUserPassword } from './services/dbService';
-import { setUserPassword } from './services/dbService'; // add this line
 import { SellerOrdersPage } from './components/SellerOrdersPage';
 import { ALL_NIGERIA } from './constants';
 import { canTransitionOrder, isAutoReleasableOrder, ORDER_STATUS_LABELS } from './utils/orderStatus';
@@ -39,17 +37,13 @@ import {
   hideTelegramBackButton,
 } from './services/telegram';
 
-// ── Admin usernames – add yours here ──────────────────────────────────────────
-const ADMIN_USERNAMES = ['admin', 'superadmin007gunfu', 'admin1', 'superadmin00700'];
-// ──────────────────────────────────────────────────────────────────────────────
-// At the top of App.tsx, add this helper (outside the component):
 const isActiveBoosted = (user: User) =>
   user.isBoosted && (!user.boostedUntil || new Date(user.boostedUntil) > new Date());
 const App: React.FC = () => {
   const [products, setProducts] = useState<Product[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [orders, setOrders] = useState<Order[]>([]); // ADDED: orders state
-  const [currentUser, setCurrentUser] = useState<User | null>(db.getCurrentUser);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [savedProductIds, setSavedProductIds] = useState<Set<string>>(new Set());
   const [threads, setThreads] = useState<MessageThread[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -93,21 +87,43 @@ const App: React.FC = () => {
     const silentLogin = async () => {
       const telegramUser = await loginWithTelegram();
       if (cancelled || !telegramUser) return;
-      const withAdmin = {
-        ...telegramUser,
-        isAdmin: telegramUser.isAdmin === true || ADMIN_USERNAMES.includes(telegramUser.username),
-      };
-      setCurrentUser(withAdmin);
+      setCurrentUser(telegramUser);
       setUsers(prev => {
-        const exists = prev.some(u => u.id === withAdmin.id);
+        const exists = prev.some(u => u.id === telegramUser.id);
         return exists
-          ? prev.map(u => u.id === withAdmin.id ? withAdmin : u)
-          : [withAdmin, ...prev];
+          ? prev.map(u => u.id === telegramUser.id ? telegramUser : u)
+          : [telegramUser, ...prev];
       });
     };
 
     silentLogin();
     return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const loadAuthenticatedUser = async (userId: string | null) => {
+      if (!userId) {
+        if (active) setCurrentUser(null);
+        return;
+      }
+      const user = await db.getUser(userId);
+      if (active) setCurrentUser(user);
+    };
+
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (error) console.error('getSession:', error);
+      void loadAuthenticatedUser(data.session?.user.id ?? null);
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      window.setTimeout(() => {
+        void loadAuthenticatedUser(session?.user.id ?? null);
+      }, 0);
+    });
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
@@ -139,17 +155,12 @@ const App: React.FC = () => {
       setThreads(threadsData);
       setOrders(ordersData);
       if (currentUser) {
-        const savedIds = await db.getSavedProductIds(currentUser.id);
+        const [savedIds, freshUser] = await Promise.all([
+          db.getSavedProductIds(currentUser.id),
+          db.getUser(currentUser.id),
+        ]);
         setSavedProductIds(savedIds);
-        // ✅ Sync currentUser with fresh DB data (picks up profile/admin/boost flags)
-        const freshUser = usersData.find(u => u.id === currentUser.id);
-        if (freshUser) {
-          const syncedUser = {
-            ...freshUser,
-            isAdmin: ADMIN_USERNAMES.includes(freshUser.username),
-          };
-          setCurrentUser(syncedUser);
-        }
+        if (freshUser) setCurrentUser(freshUser);
       }
     } catch (err) {
       console.error(err);
@@ -177,7 +188,7 @@ if (importParam) {
     }
   };
   load();
-}, []);
+}, [currentUser?.id]);
 
   // --- HISTORY ---
   useEffect(() => {
@@ -196,9 +207,9 @@ if (importParam) {
   }, [products, users, threads]);
 
   useEffect(() => {
-    if (currentUser) { db.saveCurrentUser(currentUser); db.getSavedProductIds(currentUser.id).then(setSavedProductIds); }
-    else { db.clearCurrentUser(); setSavedProductIds(new Set()); }
-  }, [currentUser]);
+    if (currentUser) db.getSavedProductIds(currentUser.id).then(setSavedProductIds);
+    else setSavedProductIds(new Set());
+  }, [currentUser?.id]);
 
   useEffect(() => {
     db.saveTheme(theme);
@@ -356,55 +367,58 @@ useEffect(() => {
 
   // --- AUTH ---
  const handleLogin = async (data: AuthData) => {
-  const user = users.find(u => u.username === data.username);
-  if (!user) { showToast('Username not found. Try registering.'); return; }
-  
-  // Verify password if the user has one set
-  if (data.password) {
-    const { data: dbUser } = await supabase
-      .from('users')
-      .select('password')
-      .eq('id', user.id)
-      .single();
-    
-    if (dbUser?.password && dbUser.password !== data.password) {
-      showToast('Incorrect password. Please try again.');
-      return;
-    }
+   const { data: authData, error } = await supabase.auth.signInWithPassword({
+     email: data.email,
+     password: data.password,
+   });
+   if (error || !authData.user) {
+     showToast(error?.message ?? 'Could not log in.');
+     return;
   }
-  
-  const withAdmin = { ...user, isAdmin: ADMIN_USERNAMES.includes(user.username) };
-  setCurrentUser(withAdmin);
-  showToast(`Welcome back, ${user.name}!`);
+   const user = await db.getUser(authData.user.id);
+   if (!user) {
+     showToast('Your profile could not be loaded. Please contact support.');
+     return;
+   }
+   setCurrentUser(user);
+   showToast(`Welcome back, ${user.name}!`);
   setAuthModal({ isOpen: false, view: 'login' });
 };
 
 const handleRegister = async (data: AuthData) => {
   if (!isSupabaseConfigured) { showToast('Supabase is not configured.'); return; }
-  if (users.some(u => u.username === data.username)) { showToast('Username already taken.'); return; }
-  const newUser = await db.createUser({
-    name: data.name!,
-    username: data.username!,
-    profilePicture: data.profilePicture || generateAvatar(data.name!),
+   const { data: authData, error } = await supabase.auth.signUp({
+     email: data.email,
+     password: data.password,
+     options: {
+       data: {
+         name: data.name,
+         username: data.username,
+         profile_picture: data.profilePicture,
+       },
+     },
   });
-  if (newUser) {
-    // ✅ Save the password after user creation
-    if (data.password) {
-      await setUserPassword(newUser.id, data.password);
-    }
-    
-    const withAdmin = { ...newUser, isAdmin: ADMIN_USERNAMES.includes(newUser.username) };
-    setUsers(prev => [withAdmin, ...prev]);
-    setCurrentUser(withAdmin);
-    setAuthModal({ isOpen: false, view: 'login' });
-    showToast(`Welcome, ${newUser.name}!`);
-  } else {
-    showToast('Error creating account.');
+   if (error || !authData.user) {
+     showToast(error?.message ?? 'Could not create account.');
+     return;
   }
+   setAuthModal({ isOpen: false, view: 'login' });
+   if (!authData.session) {
+     showToast('Check your email to confirm your account, then log in.');
+     return;
+   }
+   const newUser = await db.getUser(authData.user.id);
+   if (!newUser) {
+     showToast('Account created, but the profile could not be loaded.');
+     return;
+   }
+   setCurrentUser(newUser);
+   showToast(`Welcome, ${newUser.name}!`);
 };
 
-  const handleLogout = () => {
-    setCurrentUser(null);
+   const handleLogout = async () => {
+     const { error } = await supabase.auth.signOut();
+     if (error) { showToast('Could not log out. Please try again.'); return; }
     window.history.pushState({ page: 'home' }, '', '#home');
     setActivePage('home'); setSelectedProduct(null); setSelectedCategory(null); setSelectedShop(null);
     showToast('You have been logged out.');
@@ -422,10 +436,11 @@ const handleRegister = async (data: AuthData) => {
 
   const handleUpdateProfile = async (name: string, username: string, phone: string, bio: string) => {
     if (!currentUser) return;
-    if (username !== currentUser.username && users.some(u => u.username === username && u.id !== currentUser.id)) { showToast('Username already taken.'); return; }
-    const ok = await db.updateUser(currentUser.id, { name, username, phone: phone || undefined, bio: bio || undefined });
+    const normalizedUsername = username.trim().toLowerCase();
+    if (normalizedUsername !== currentUser.username && users.some(u => u.username.toLowerCase() === normalizedUsername && u.id !== currentUser.id)) { showToast('Username already taken.'); return; }
+    const ok = await db.updateUser(currentUser.id, { name, username: normalizedUsername, phone: phone || undefined, bio: bio || undefined });
     if (ok) {
-      const u = { ...currentUser, name, username, phone: phone || undefined, bio: bio || undefined };
+      const u = { ...currentUser, name, username: normalizedUsername, phone: phone || undefined, bio: bio || undefined };
       setCurrentUser(u); setUsers(users.map(x => x.id === currentUser.id ? u : x));
       showToast('Profile updated!');
     } else showToast('Error updating profile.');

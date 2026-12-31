@@ -10,15 +10,6 @@ export const saveTheme = (theme: Theme): void => {
     try { localStorage.setItem('kano-theme', theme); } catch (e) { console.error(e); }
 };
 
-// ── Session user ──────────────────────────────────────────────────────────────
-export const getCurrentUser = (): User | null => {
-    try { const s = localStorage.getItem('kano-currentUser'); return s ? JSON.parse(s) : null; } catch { return null; }
-};
-export const saveCurrentUser = (user: User): void => {
-    try { localStorage.setItem('kano-currentUser', JSON.stringify(user)); } catch (e) { console.error(e); }
-};
-export const clearCurrentUser = (): void => { localStorage.removeItem('kano-currentUser'); };
-
 // ── Helper: map DB row → User ─────────────────────────────────────────────────
 const rowToUser = (u: any): User => ({
     id: u.id,
@@ -41,40 +32,53 @@ const rowToUser = (u: any): User => ({
 // ── Users ─────────────────────────────────────────────────────────────────────
 export const getUsers = async (): Promise<User[]> => {
     try {
-        const { data, error } = await supabase.from('users').select('*').order('created_at', { ascending: false });
+        const { data, error } = await supabase.from('public_profiles').select('*').order('created_at', { ascending: false });
         if (error) throw error;
         return (data || []).map(rowToUser);
     } catch (e) { console.error('getUsers:', e); return []; }
 };
 
-export const createUser = async (user: Omit<User, 'id'>): Promise<User | null> => {
+export const getUser = async (userId: string): Promise<User | null> => {
     try {
         const { data, error } = await supabase
             .from('users')
-            .insert({ name: user.name, username: user.username, profile_picture: user.profilePicture, phone: user.phone ?? null })
-            .select().single();
+            .select('*')
+            .eq('id', userId)
+            .single();
         if (error) throw error;
         return rowToUser(data);
-    } catch (e) { console.error('createUser:', e); return null; }
+    } catch (e) { console.error('getUser:', e); return null; }
 };
 
 export const updateUser = async (userId: string, updates: Partial<User>): Promise<boolean> => {
     try {
         const payload: Record<string, unknown> = {};
         if (updates.name !== undefined)             payload.name = updates.name;
-        if (updates.username !== undefined)         payload.username = updates.username;
+        if (updates.username !== undefined)         payload.username = updates.username.trim().toLowerCase();
         if (updates.profilePicture !== undefined)   payload.profile_picture = updates.profilePicture;
         if (updates.phone !== undefined)            payload.phone = updates.phone || null;
         if (updates.bio !== undefined)              payload.bio = updates.bio || null;
-        if (updates.isVerified !== undefined)       payload.is_verified = updates.isVerified;
-        if (updates.isBoosted !== undefined)        payload.is_boosted = updates.isBoosted;
-        if (updates.boostedUntil !== undefined)     payload.boosted_until = updates.boostedUntil;
-        if (updates.isApprovedSeller !== undefined) payload.is_approved_seller = updates.isApprovedSeller;
         if (updates.email !== undefined)            payload.email = updates.email || null;
         if (updates.address !== undefined)          payload.address = updates.address || null;
 
-        const { error } = await supabase.from('users').update(payload).eq('id', userId);
-        if (error) throw error;
+        if (Object.keys(payload).length) {
+            const { error } = await supabase.from('users').update(payload).eq('id', userId);
+            if (error) throw error;
+        }
+
+        const adminUpdates: Record<string, unknown> = {};
+        if (updates.isVerified !== undefined) adminUpdates.isVerified = updates.isVerified;
+        if (updates.isBoosted !== undefined) adminUpdates.isBoosted = updates.isBoosted;
+        if (updates.boostedUntil !== undefined) adminUpdates.boostedUntil = updates.boostedUntil;
+        if (updates.isApprovedSeller !== undefined) adminUpdates.isApprovedSeller = updates.isApprovedSeller;
+        if (Object.keys(adminUpdates).length) {
+            const { data, error } = await supabase.rpc('admin_update_user', {
+                p_user_id: userId,
+                p_updates: adminUpdates,
+            });
+            if (error) throw error;
+            if (!data) return false;
+        }
         return true;
     } catch (e) { console.error('updateUser:', e); return false; }
 };
@@ -82,10 +86,9 @@ export const updateUser = async (userId: string, updates: Partial<User>): Promis
 // ── DELETE USER ───────────────────────────────────────────────────────────────
 export const deleteUser = async (userId: string): Promise<boolean> => {
     try {
-        await supabase.from('saved_products').delete().eq('user_id', userId);
-        const { error } = await supabase.from('users').delete().eq('id', userId);
+        const { data, error } = await supabase.rpc('admin_delete_user', { p_user_id: userId });
         if (error) throw error;
-        return true;
+        return data === true;
     } catch (e) { console.error('deleteUser:', e); return false; }
 };
 
@@ -191,26 +194,22 @@ export const createThread = async (thread: Omit<MessageThread, 'messages'>): Pro
     } catch (e) { console.error('createThread:', e); return null; }
 };
 
-export const updateThreadTimestamp = async (threadId: string, timestamp: number): Promise<boolean> => {
-    try { const { error } = await supabase.from('message_threads').update({ last_message_timestamp: timestamp }).eq('id', threadId); if (error) throw error; return true; } catch { return false; }
-};
-
 export const createMessage = async (message: Message, threadId: string): Promise<Message | null> => {
     try {
         const { data, error } = await supabase.from('messages')
             .insert({ thread_id: threadId, sender_id: message.senderId, text: message.text, timestamp: message.timestamp })
             .select().single();
         if (error) throw error;
-        await updateThreadTimestamp(threadId, message.timestamp);
         return { id: data.id, senderId: data.sender_id, text: data.text, timestamp: data.timestamp };
     } catch (e) { console.error('createMessage:', e); return null; }
 };
 
-export const uploadImage = async (file: File, bucket: 'products' | 'profiles'): Promise<string | null> => {
+export const uploadImage = async (file: File, bucket: 'products' | 'profiles', userId: string): Promise<string | null> => {
     try {
         const ext = file.name.split('.').pop();
         const name = `${Date.now()}-${Math.random().toString(36).slice(7)}.${ext}`;
-        const { data, error } = await supabase.storage.from(bucket).upload(name, file);
+        const path = `${userId}/${name}`;
+        const { data, error } = await supabase.storage.from(bucket).upload(path, file);
         if (error) throw error;
         return supabase.storage.from(bucket).getPublicUrl(data.path).data.publicUrl;
     } catch (e) { console.error('uploadImage:', e); return null; }
@@ -270,28 +269,14 @@ export const updateOrderStatus = async (
   expectedStatus?: Order['status']
 ): Promise<boolean> => {
   try {
-    let query = supabase
-      .from('orders')
-      .update({ status, updated_at: new Date().toISOString() })
-      .eq('id', orderId);
-    if (expectedStatus) query = query.eq('status', expectedStatus);
-    const { data, error } = await query.select('id');
+    const { data, error } = await supabase.rpc('transition_order', {
+      p_order_id: orderId,
+      p_next_status: status,
+      p_expected_status: expectedStatus ?? null,
+    });
     if (error) throw error;
-    return Array.isArray(data) && data.length > 0;
+    return data === true;
   } catch (e) { console.error('updateOrderStatus:', e); return false; }
-};
-
-// ── Password ──────────────────────────────────────────────────────────────────
-export const verifyUserPassword = async (userId: string, password: string): Promise<boolean> => {
-  try {
-    const { data, error } = await supabase
-      .from('users')
-      .select('password')
-      .eq('id', userId)
-      .single();
-    if (error) throw error;
-    return (data?.password ?? '') === password;
-  } catch (e) { console.error('verifyUserPassword:', e); return false; }
 };
 
 export const changeUserPassword = async (
@@ -300,24 +285,18 @@ export const changeUserPassword = async (
   newPassword: string
 ): Promise<boolean> => {
   try {
-    const isValid = await verifyUserPassword(userId, currentPassword);
-    if (!isValid) return false;
-    const { error } = await supabase
-      .from('users')
-      .update({ password: newPassword })
-      .eq('id', userId);
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    if (userError) throw userError;
+    if (!user || user.id !== userId || !user.email) return false;
+
+    const { error: signInError } = await supabase.auth.signInWithPassword({
+      email: user.email,
+      password: currentPassword,
+    });
+    if (signInError) return false;
+
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
     if (error) throw error;
     return true;
   } catch (e) { console.error('changeUserPassword:', e); return false; }
-};
-
-export const setUserPassword = async (userId: string, password: string): Promise<boolean> => {
-  try {
-    const { error } = await supabase
-      .from('users')
-      .update({ password })
-      .eq('id', userId);
-    if (error) throw error;
-    return true;
-  } catch (e) { console.error('setUserPassword:', e); return false; }
 };
