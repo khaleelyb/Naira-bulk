@@ -22,6 +22,7 @@ export interface TelegramWebApp {
   expand: () => void;
   close: () => void;
   openLink?: (url: string, options?: { try_instant_view?: boolean }) => void;
+  openTelegramLink?: (url: string) => void;
   setHeaderColor?: (color: string) => void;
   setBackgroundColor?: (color: string) => void;
   onEvent?: (event: string, cb: () => void) => void;
@@ -143,6 +144,22 @@ export const openExternalLink = (url: string): void => {
   } else {
     window.location.href = url;
   }
+};
+
+/** Opens a Telegram user link in the Telegram app when running inside a Mini App. */
+export const openTelegramLink = (url: string): void => {
+  if (!/^https:\/\/t\.me\/[A-Za-z0-9_]{5,32}(?:\?.*)?$/i.test(url)) return;
+  const wa = getWebApp();
+  if (wa && isTelegramMiniApp() && typeof wa.openTelegramLink === 'function') {
+    try {
+      wa.openTelegramLink(url);
+      return;
+    } catch (err) {
+      console.warn('[Telegram] openTelegramLink failed, falling back to browser:', err);
+    }
+  }
+  const opened = window.open(url, '_blank', 'noopener,noreferrer');
+  if (!opened) window.location.href = url;
 };
 
 /**

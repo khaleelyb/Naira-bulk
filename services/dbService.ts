@@ -60,6 +60,7 @@ export const updateUser = async (userId: string, updates: Partial<User>): Promis
         if (updates.bio !== undefined)              payload.bio = updates.bio || null;
         if (updates.email !== undefined)            payload.email = updates.email || null;
         if (updates.address !== undefined)          payload.address = updates.address || null;
+        if (updates.telegramUsername !== undefined) payload.telegram_username = updates.telegramUsername || null;
 
         if (Object.keys(payload).length) {
             const { error } = await supabase.from('users').update(payload).eq('id', userId);

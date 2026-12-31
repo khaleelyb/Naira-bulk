@@ -8,7 +8,6 @@ import { PrivacyPage } from './PrivacyPage';
 import { TermsPage } from './TermsPage';
 import { CATEGORIES } from '../constants';
 
-declare const XLSX: any;
 
 const VerifiedBadge = () => (
   <svg className="w-6 h-6 text-blue-500 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor" title="Verified account">
@@ -31,7 +30,6 @@ interface ProfilePageProps {
   theme: Theme;
   setTheme: (theme: Theme) => void;
   onChangePassword: (currentPassword: string, newPassword: string) => Promise<boolean>;
-  onImportProducts: (items: Omit<Product, 'id'>[]) => Promise<{ created: number; skipped: number }>;
 }
 
 const ThemeSelector: React.FC<{ theme: Theme; setTheme: (t: Theme) => void }> = ({ theme, setTheme }) => (
@@ -59,7 +57,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   currentUser, onLogout, onUpdateProfilePicture, setActivePage,
   userProducts, onMessageSeller, savedProductIds, onToggleSave,
   onSelectProduct, onEditProduct, onDeleteProduct, theme, setTheme,
-  onChangePassword, onImportProducts,
+  onChangePassword,
 }) => {
   const [newImagePreview, setNewImagePreview] = useState<string | null>(null);
   const [showHelp, setShowHelp] = useState(false);
@@ -68,13 +66,6 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const [showTerms, setShowTerms] = useState(false);
   const [listingCategoryFilter, setListingCategoryFilter] = useState('All');
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // ── Import state ────────────────────────────────────────────────────────────
-  const [importing, setImporting] = useState(false);
-  const [importMessage, setImportMessage] = useState<string | null>(null);
-  const [bulkCategoryChoice, setBulkCategoryChoice] = useState<string>('__auto__');
-  const [importPriceIncreasePct, setImportPriceIncreasePct] = useState<number>(0);
-  const [importPriceIncreaseNaira, setImportPriceIncreaseNaira] = useState<number>(0);
 
   if (!currentUser) {
     return <div className="text-center py-20"><p>Please log in to see your profile.</p></div>;
@@ -99,176 +90,6 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const filteredUserProducts = listingCategoryFilter === 'All'
     ? userProducts
     : userProducts.filter(p => p.category === listingCategoryFilter);
-
-  // ── Helpers (mirrors admin logic exactly) ──────────────────────────────────
-  const parsePrice = (value: unknown): number | null => {
-    if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-    if (typeof value !== 'string') return null;
-    const numeric = value.replace(/[^\d.]/g, '');
-    const parsed = Number(numeric);
-    return Number.isFinite(parsed) ? parsed : null;
-  };
-
-  const parseDelimitedLine = (line: string, delimiter: ',' | '\t'): string[] => {
-    const out: string[] = [];
-    let current = '';
-    let inQuotes = false;
-    for (let i = 0; i < line.length; i += 1) {
-      const ch = line[i];
-      if (ch === '"') {
-        if (inQuotes && line[i + 1] === '"') { current += '"'; i += 1; }
-        else inQuotes = !inQuotes;
-      } else if (ch === delimiter && !inQuotes) {
-        out.push(current.trim()); current = '';
-      } else { current += ch; }
-    }
-    out.push(current.trim());
-    return out;
-  };
-
-  const parseMarketplaceRow = (line: string, delimiter: ',' | '\t') => {
-    const cols = parseDelimitedLine(line, delimiter);
-    if (delimiter === '\t') return cols;
-    const priceIdx = cols.findIndex(c => /₦?\s*\d[\d,]*/.test(c));
-    if (priceIdx > 2) {
-      const title = cols.slice(2, priceIdx).join(',').trim();
-      const tail = cols.slice(priceIdx + 1);
-      const urls = tail.filter(c => /^https?:\/\//i.test(c.trim()));
-      const image = urls[0] ?? '';
-      const image2 = urls[1] ?? urls[0] ?? '';
-      return [cols[0] ?? '', cols[1] ?? '', title, cols[priceIdx] ?? '', image, image2];
-    }
-    return cols;
-  };
-
-  const inferCategory = (rawCategory: unknown, title: string): string => {
-    const explicit = String(rawCategory ?? '').trim();
-    if (explicit && explicit.toLowerCase() !== 'general') return explicit;
-    const bracketMatch = title.match(/\[([^\]]+)\]/);
-    if (bracketMatch?.[1]) return bracketMatch[1].trim();
-    const lower = title.toLowerCase();
-    if (lower.includes('shoe') || lower.includes('sneaker') || lower.includes('slipper')) return 'Shoes';
-    if (lower.includes('phone') || lower.includes('iphone') || lower.includes('android')) return 'Mobile Phones & Tablets';
-    if (lower.includes('laptop') || lower.includes('computer')) return 'Computers';
-    if (lower.includes('watch')) return 'Watches and jewelries';
-    if (lower.includes('bag') || lower.includes('backpack')) return 'Home, Furniture & Appliances';
-    if (lower.includes('dress') || lower.includes('shirt') || lower.includes('fashion')) return 'Women clothes';
-    return 'General';
-  };
-
-  const normalizeMarketplaceImageUrl = (url: string): string => {
-    let normalized = url
-      .replace(/\/w\/150(\/|$)/i, '/w/900$1')
-      .replace(/\/q\/50(\/|$)/i, '/q/90$1')
-      .replace(/format\/avif/i, 'format/jpeg');
-    normalized = normalized.replace(/\.\d{2,4}x\d{2,4}(\.(jpg|jpeg|png|webp))$/i, '.1000x1000$1');
-    return normalized;
-  };
-
-  const pickBestImageUrl = (rawCandidates: Array<unknown>): string => {
-    for (const raw of rawCandidates) {
-      const txt = String(raw ?? '').trim();
-      if (!txt) continue;
-      const match = txt.match(/https?:\/\/[^\s"']+/i);
-      if (match?.[0]) return normalizeMarketplaceImageUrl(match[0]);
-    }
-    return '';
-  };
-
-  // ── Import handler (mirrors admin exactly, including xlsx support) ──────────
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setImportMessage(null);
-    setImporting(true);
-
-    try {
-      const isExcel = /\.(xlsx|xls)$/i.test(file.name);
-      let rows: string[][] = [];
-
-      if (isExcel) {
-        // ── Excel path ──────────────────────────────────────────────
-        if (typeof XLSX === 'undefined') {
-          setImportMessage('Excel support not loaded. Please refresh and try again.');
-          setImporting(false);
-          return;
-        }
-        const buffer = await file.arrayBuffer();
-        const workbook = XLSX.read(buffer, { type: 'array' });
-        const sheet = workbook.Sheets[workbook.SheetNames[0]];
-        const json: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
-        rows = json.map((row: any[]) => row.map((cell: any) => String(cell ?? '').trim()));
-      } else {
-        // ── CSV / TSV path ──────────────────────────────────────────
-        const rawText = await file.text();
-        if (!rawText || rawText.length < 3) {
-          setImportMessage('File is empty. Please upload CSV, TSV, or Excel.');
-          setImporting(false);
-          return;
-        }
-        const lines = rawText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-        const firstRow = lines[0] || '';
-        const delimiter: ',' | '\t' = firstRow.includes('\t') ? '\t' : ',';
-        rows = lines.map(l => parseMarketplaceRow(l, delimiter));
-      }
-
-      if (rows.length < 2) {
-        setImportMessage('File has no data rows.');
-        setImporting(false);
-        return;
-      }
-
-      const firstRow = rows[0] || [];
-      const delimiter: ',' | '\t' = ','; // already split into arrays at this point
-      const headers = firstRow.map(h => h.toLowerCase().trim());
-      const dataRows = rows.slice(1);
-
-      const idx = {
-        title:    headers.findIndex(h => ['title', 'name', 'product_title', 'data'].includes(h)),
-        price:    headers.findIndex(h => ['price', 'amount', 'data6'].includes(h)),
-        image:    headers.findIndex(h => ['image', 'image_url', 'thumbnail', 'image2'].includes(h)),
-        category: headers.findIndex(h => ['category', 'cat', 'type', 'group'].includes(h)),
-      };
-
-      const mapped: Omit<Product, 'id'>[] = dataRows.map(cols => {
-        const title = String(cols[idx.title] ?? cols[2] ?? '').trim();
-        const image = pickBestImageUrl([cols[5], cols[idx.image] ?? '', cols[4]]);
-        const price = parsePrice(cols[idx.price] ?? cols[3]);
-        const adjustedPrice = price
-          ? Math.max(0, Math.round((price * (1 + importPriceIncreasePct / 100)) + importPriceIncreaseNaira))
-          : 0;
-        const category = bulkCategoryChoice === '__auto__'
-          ? inferCategory(cols[idx.category], title)
-          : bulkCategoryChoice;
-
-        return {
-          title,
-          price: adjustedPrice,
-          category,
-          images: image ? [image] : [],
-          location: 'Nationwide',
-          date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-          description: title,
-          sellerId: currentUser.id,
-        };
-      }).filter(p => p.title && p.price > 0 && p.images.length > 0);
-
-      if (!mapped.length) {
-        setImportMessage('No valid rows found. Required columns: title/name/data, price/data6, and image/image2.');
-        setImporting(false);
-        return;
-      }
-
-      const result = await onImportProducts(mapped);
-      setImportMessage(`Imported ${result.created} product${result.created === 1 ? '' : 's'}${result.skipped > 0 ? `, skipped ${result.skipped}` : ''}.`);
-    } catch (err) {
-      console.error('Import error:', err);
-      setImportMessage('Failed to read file. Upload CSV, TSV, or Excel (.xlsx).');
-    } finally {
-      setImporting(false);
-      e.target.value = '';
-    }
-  };
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-950">
@@ -455,150 +276,6 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             <Icon name="chevron-right" className="w-4 h-4 text-gray-300 dark:text-gray-600" />
           </button>
         </div>
-
-        {/* ── Bulk Import Products (available to every seller) ── */}
-        {(isSeller || isAdmin) && (
-          <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-2xl p-5">
-
-            <div className="flex items-center gap-2 mb-4">
-              <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-900/20 flex items-center justify-center flex-shrink-0">
-                <svg className="w-4 h-4 text-blue-500" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5" />
-                </svg>
-              </div>
-              <div>
-                <p className="text-sm font-bold text-gray-900 dark:text-white">Import Products</p>
-                <p className="text-xs text-gray-400">CSV, TSV or Excel · required columns: title/name, price, image</p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-
-              {/* Assign category */}
-              <div>
-                <label className="block text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-1.5">
-                  Assign category
-                </label>
-                <select
-                  value={bulkCategoryChoice}
-                  onChange={e => setBulkCategoryChoice(e.target.value)}
-                  className="w-full px-3 py-2.5 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-gray-700 dark:text-gray-300 focus:outline-none focus:ring-2 focus:ring-indigo-400"
-                >
-                  <option value="__auto__">Auto-detect from file</option>
-                  {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </div>
-
-              {/* Price markup % */}
-              <div>
-                <label className="block text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-1.5">
-                  Price markup (%)
-                </label>
-                <div className="flex items-center gap-2">
-                  <div className="flex gap-1 flex-wrap">
-                    {[0, 10, 25, 50].map(pct => (
-                      <button
-                        key={pct}
-                        type="button"
-                        onClick={() => setImportPriceIncreasePct(pct)}
-                        className={`text-xs font-semibold px-2.5 py-1.5 rounded-lg transition-colors border ${
-                          importPriceIncreasePct === pct
-                            ? 'bg-indigo-500 text-white border-indigo-500'
-                            : 'bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:border-indigo-300'
-                        }`}
-                      >
-                        {pct === 0 ? '0%' : `+${pct}%`}
-                      </button>
-                    ))}
-                  </div>
-                  <input
-                    type="number" min={0} max={200} step={1}
-                    value={importPriceIncreasePct}
-                    onChange={e => setImportPriceIncreasePct(Math.max(0, Math.round(Number(e.target.value))))}
-                    className="w-16 px-2 py-1.5 text-xs bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-1 focus:ring-indigo-400"
-                    placeholder="%"
-                  />
-                </div>
-              </div>
-
-              {/* Fixed naira markup */}
-              <div>
-                <label className="block text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-1.5">
-                  Fixed markup (₦)
-                </label>
-                <div className="flex items-center gap-2">
-                  <div className="flex gap-1 flex-wrap">
-                    {[0, 500, 1000, 2000].map(amt => (
-                      <button
-                        key={amt}
-                        type="button"
-                        onClick={() => setImportPriceIncreaseNaira(amt)}
-                        className={`text-xs font-semibold px-2.5 py-1.5 rounded-lg transition-colors border ${
-                          importPriceIncreaseNaira === amt
-                            ? 'bg-indigo-500 text-white border-indigo-500'
-                            : 'bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:border-indigo-300'
-                        }`}
-                      >
-                        {amt === 0 ? '₦0' : `+₦${amt}`}
-                      </button>
-                    ))}
-                  </div>
-                  <input
-                    type="number" min={0} step={100}
-                    value={importPriceIncreaseNaira}
-                    onChange={e => setImportPriceIncreaseNaira(Math.max(0, Math.round(Number(e.target.value))))}
-                    className="w-20 px-2 py-1.5 text-xs bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-1 focus:ring-indigo-400"
-                    placeholder="₦"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Upload button + feedback */}
-            <div className="flex items-center gap-3 mt-4 pt-4 border-t border-gray-100 dark:border-gray-800 flex-wrap">
-              <label className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold cursor-pointer transition-colors border ${
-                importing
-                  ? 'bg-gray-100 dark:bg-gray-800 text-gray-400 border-gray-200 dark:border-gray-700 cursor-not-allowed'
-                  : 'bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 border-blue-200 dark:border-blue-800 hover:bg-blue-100 dark:hover:bg-blue-900/40'
-              }`}>
-                {importing ? (
-                  <>
-                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-blue-500" />
-                    Importing…
-                  </>
-                ) : (
-                  <>
-                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5" />
-                    </svg>
-                    Choose file to import
-                  </>
-                )}
-                <input
-                  type="file"
-                  accept=".csv,.tsv,.txt,.xlsx,.xls"
-                  className="hidden"
-                  onChange={handleImportFile}
-                  disabled={importing}
-                />
-              </label>
-
-              {importMessage && (
-                <div className={`flex items-center gap-2 text-sm px-3 py-2 rounded-xl border ${
-                  importMessage.startsWith('Imported')
-                    ? 'bg-indigo-50 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800'
-                    : 'bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 border-red-200 dark:border-red-800'
-                }`}>
-                  {importMessage.startsWith('Imported')
-                    ? <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" /></svg>
-                    : <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9 3.75h.008v.008H12v-.008Z" /></svg>
-                  }
-                  {importMessage}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
 
         {/* Log Out */}
         <button

@@ -13,7 +13,6 @@ import { EditProfilePage } from './components/EditProfilePage';
 import { AuthModal, AuthData } from './components/AuthModal';
 import { AuthPrompt } from './components/AuthPrompt';
 import { ProductDetailPage } from './components/ProductDetailPage';
-import { ShopListPage } from './components/ShopListPage';
 import { ShopProductsPage } from './components/ShopProductsPage';
 import { AdminDashboard } from './components/AdminDashboard';
 import { Toast } from './components/Toast';
@@ -434,13 +433,20 @@ const handleRegister = async (data: AuthData) => {
     } else showToast('Error updating picture.');
   };
 
-  const handleUpdateProfile = async (name: string, username: string, phone: string, bio: string) => {
+  const handleUpdateProfile = async (name: string, username: string, phone: string, bio: string, telegramUsername: string) => {
     if (!currentUser) return;
     const normalizedUsername = username.trim().toLowerCase();
+    const normalizedTelegramUsername = telegramUsername.trim().replace(/^@/, '') || undefined;
     if (normalizedUsername !== currentUser.username && users.some(u => u.username.toLowerCase() === normalizedUsername && u.id !== currentUser.id)) { showToast('Username already taken.'); return; }
-    const ok = await db.updateUser(currentUser.id, { name, username: normalizedUsername, phone: phone || undefined, bio: bio || undefined });
+    const ok = await db.updateUser(currentUser.id, {
+      name,
+      username: normalizedUsername,
+      phone: phone || undefined,
+      bio: bio || undefined,
+      telegramUsername: normalizedTelegramUsername,
+    });
     if (ok) {
-      const u = { ...currentUser, name, username: normalizedUsername, phone: phone || undefined, bio: bio || undefined };
+      const u = { ...currentUser, name, username: normalizedUsername, phone: phone || undefined, bio: bio || undefined, telegramUsername: normalizedTelegramUsername };
       setCurrentUser(u); setUsers(users.map(x => x.id === currentUser.id ? u : x));
       showToast('Profile updated!');
     } else showToast('Error updating profile.');
@@ -880,7 +886,6 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
         theme={theme}
         setTheme={setTheme}
         onChangePassword={handleChangePassword}
-        onImportProducts={handleAdminImportProducts}
       />
     )
     : (
@@ -1034,7 +1039,38 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
         }
 
         if (selectedCategory) {
-          return <ShopListPage category={selectedCategory} products={products} users={users} onSelectShop={handleSelectShop} onBack={handleBack} />;
+          const categoryProducts = homeProducts.filter(product => product.category === selectedCategory);
+          return (
+            <section className="min-h-screen bg-[#F4F2ED] dark:bg-gray-950 py-5">
+              <div className="max-w-7xl mx-auto px-3 sm:px-6">
+                <button
+                  onClick={handleBack}
+                  className="mb-4 inline-flex items-center gap-1.5 text-sm font-semibold text-slate-500 dark:text-slate-400 hover:text-[#4338CA] transition-colors"
+                >
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5" />
+                  </svg>
+                  Back to marketplace
+                </button>
+                <div className="mb-4">
+                  <h1 className="text-xl sm:text-2xl font-extrabold text-[#0F172A] dark:text-white">{selectedCategory}</h1>
+                  <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                    {categoryProducts.length} listing{categoryProducts.length === 1 ? '' : 's'}
+                    {location && location !== ALL_NIGERIA ? ` in ${location}` : ' across Nigeria'}
+                  </p>
+                </div>
+                <ProductGrid
+                  products={categoryProducts}
+                  users={users}
+                  onMessageSeller={handleMessageSeller}
+                  savedProductIds={savedProductIds}
+                  onToggleSave={handleToggleSave}
+                  onSelectProduct={handleSelectProduct}
+                  onSelectShop={handleSelectShop}
+                />
+              </div>
+            </section>
+          );
         }
 
         return (

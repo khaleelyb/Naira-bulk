@@ -3,7 +3,7 @@ import { User } from '../types';
 
 interface EditProfilePageProps {
     currentUser: User;
-    onSaveChanges: (name: string, username: string, phone: string, bio: string) => void;
+    onSaveChanges: (name: string, username: string, phone: string, bio: string, telegramUsername: string) => void;
     onClose: () => void;
 }
 
@@ -11,7 +11,8 @@ export const EditProfilePage: React.FC<EditProfilePageProps> = ({ currentUser, o
     const [name, setName] = useState(currentUser.name);
     const [username, setUsername] = useState(currentUser.username);
     const [phone, setPhone] = useState(currentUser.phone ?? '');
-const [bio, setBio] = useState(currentUser.bio ?? '');
+    const [bio, setBio] = useState(currentUser.bio ?? '');
+    const [telegramUsername, setTelegramUsername] = useState(currentUser.telegramUsername ?? '');
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
@@ -19,7 +20,12 @@ const [bio, setBio] = useState(currentUser.bio ?? '');
             alert('Name and username cannot be empty.');
             return;
         }
-        onSaveChanges(name, username, phone, bio);
+        const normalizedTelegramUsername = telegramUsername.trim().replace(/^@/, '');
+        if (normalizedTelegramUsername && !/^[A-Za-z0-9_]{5,32}$/.test(normalizedTelegramUsername)) {
+            alert('Enter a valid Telegram username (5–32 letters, numbers, or underscores).');
+            return;
+        }
+        onSaveChanges(name, username, phone, bio, normalizedTelegramUsername);
     };
 
     return (
@@ -99,10 +105,35 @@ const [bio, setBio] = useState(currentUser.bio ?? '');
                                 />
                             </div>
                             <p className="mt-1.5 text-xs text-gray-400 dark:text-gray-500">
-                                Buyers will be able to call or WhatsApp you directly on this number.
+                                Buyers can call or WhatsApp this number where available.
                             </p>
                         </div>
-{/* Bio */}
+
+                        {/* Telegram contact */}
+                        <div>
+                            <label htmlFor="telegramUsername" className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
+                                Telegram username
+                                <span className="ml-1.5 text-xs font-normal text-gray-400">(optional)</span>
+                            </label>
+                            <div className="relative">
+                                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 text-sm font-medium">@</span>
+                                <input
+                                    type="text"
+                                    id="telegramUsername"
+                                    value={telegramUsername}
+                                    onChange={e => setTelegramUsername(e.target.value.replace(/^@/, ''))}
+                                    autoCapitalize="none"
+                                    autoCorrect="off"
+                                    className="w-full pl-8 pr-4 py-3 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-gray-900 dark:text-gray-100 text-sm placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition-all"
+                                    placeholder="yourtelegramname"
+                                />
+                            </div>
+                            <p className="mt-1.5 text-xs text-gray-400 dark:text-gray-500">
+                                This will be shown on your listings so buyers can message you on Telegram.
+                            </p>
+                        </div>
+
+                        {/* Bio */}
 <div>
     <label htmlFor="bio" className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
         Shop Bio

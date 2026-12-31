@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Product, User } from '../types';
 import { Icon } from './Icon';
 import { PaymentModal } from './PaymentModal';
+import { openTelegramLink } from '../services/telegram';
 
 const VerifiedBadge = ({ className = 'w-4 h-4' }: { className?: string }) => (
   <svg className={`${className} text-blue-500 flex-shrink-0`} viewBox="0 0 24 24" fill="currentColor" title="Verified">
@@ -74,6 +75,11 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   const dialPhone = rawPhone.replace(/[\s\-()]/g, '');
   const waPhone = dialPhone.startsWith('+') ? dialPhone.slice(1) : dialPhone;
   const hasPhone = isAdmin && dialPhone.length >= 7;
+  const rawTelegramUsername = seller?.telegramUsername?.trim().replace(/^@/, '') ?? '';
+  const telegramUsername = /^[A-Za-z0-9_]{5,32}$/.test(rawTelegramUsername) ? rawTelegramUsername : '';
+  const hasTelegram = telegramUsername.length > 0;
+  const telegramMessage = encodeURIComponent(`Hi, I'm interested in your "${product.title}" listed on NairaBulk. Is it still available?`);
+  const telegramChatUrl = `https://t.me/${telegramUsername}?text=${telegramMessage}`;
 
   const isOwnListing = currentUser?.id === product.sellerId;
   const boosted = isActiveBoosted(seller);
@@ -291,7 +297,21 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                 </button>
               )}
 
-              {/* Admin-only contact channels */}
+              {hasTelegram && !isOwnListing && (
+                <button
+                  type="button"
+                  onClick={() => openTelegramLink(telegramChatUrl)}
+                  className="mt-3 w-full h-11 flex items-center justify-center gap-2 bg-[#229ED9] hover:bg-[#168AC0] active:bg-[#1179A9] text-white font-bold text-[13px] rounded-lg transition-colors"
+                  aria-label={`Message ${seller?.name ?? 'seller'} on Telegram`}
+                >
+                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M21.7 4.35a1.2 1.2 0 0 0-1.28-.2L3.2 10.9c-.82.32-.8 1.48.02 1.78l4.4 1.62 1.68 5.23c.24.75 1.2.97 1.75.4l2.47-2.56 4.42 3.25c.62.45 1.5.12 1.67-.63l3.03-14.4a1.2 1.2 0 0 0-.94-1.24ZM9.1 13.82l8.6-6.02-6.8 7.3-.27 2.45-1.53-3.73Z" />
+                  </svg>
+                  Message on Telegram
+                </button>
+              )}
+
+              {/* Admin-only phone contact channels */}
               {hasPhone && (
                 <div className="mt-2.5 grid grid-cols-2 gap-2.5">
                   <a
