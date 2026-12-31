@@ -89,6 +89,32 @@ const App: React.FC = () => {
   const [pendingPayments, setPendingPayments] = useState<PendingPayment[]>([]);
   const paymentReturnRef = useRef<string | null>(null);
 
+  // libtl Ads SDK initialization
+  useEffect(() => {
+    const initAds = async () => {
+      // Rewarded interstitial - show ad and reward user after
+      show_12613485().then(() => {
+        // User rewarded after watching the ad
+        // TODO: Add your reward logic here (e.g., grant credits, extend premium, etc.)
+        // alert('You have seen an ad!');
+      });
+
+      // In-App Interstitial with configured settings
+      show_12613485({
+        type: 'inApp',
+        inAppSettings: {
+          frequency: 2,
+          capping: 0.1,
+          interval: 30,
+          timeout: 5,
+          everyPage: false
+        }
+      });
+    };
+
+    initAds();
+  }, []);
+
   // Telegram Mini App: initialize once and silently authenticate with signed initData.
   useEffect(() => {
     if (!isTelegramMiniApp()) return;
