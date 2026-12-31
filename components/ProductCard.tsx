@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Product, User } from '../types';
+import { ListingFreshness } from './ListingFreshness';
 
 interface ProductCardProps {
   product: Product;
@@ -91,6 +92,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             {product.date ? ` · ${product.date}` : ''}
           </p>
         </button>
+
+        <ListingFreshness productId={product.id} sellerId={product.sellerId} />
 
         {/* Seller / store entry */}
         {seller && onSelectShop && (
