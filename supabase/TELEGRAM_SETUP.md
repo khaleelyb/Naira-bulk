@@ -1,8 +1,8 @@
 # Telegram Mini App setup
 
-## 1. Database migration
+## 1. Database migrations
 
-For a new project, run `supabase/migrations/20261231000000_marketplace_schema.sql` in the Supabase SQL Editor first. It creates the Telegram profile columns and the auth-user profile trigger used by the app.
+For a new project, run the SQL files in `supabase/migrations/` in order in the Supabase SQL Editor. `20261231000000_marketplace_schema.sql` creates the base schema and auth-user profile trigger; `20261231040000_monetization_purchases.sql` adds paid verification/boost purchase records and the fulfillment RPC used by the payment functions.
 
 ## 2. Supabase secrets
 
@@ -22,6 +22,7 @@ supabase secrets set PAYSTACK_SECRET_KEY=<paystack-secret>
 ```bash
 supabase functions deploy telegram-auth
 supabase functions deploy telegram-notify
+supabase functions deploy paystack-charge
 supabase functions deploy paystack-verify
 supabase functions deploy paystack-webhook --no-verify-jwt
 ```
@@ -35,7 +36,7 @@ Keep JWT verification enabled for `telegram-auth`, `telegram-notify`, `paystack-
 
 Payment confirmation notifications are sent directly from `paystack-verify` and `paystack-webhook` when an order transitions to `success`, so buyers and sellers are notified even if the app is closed.
 
-Keep `paystack-charge` and `paystack-verify` deployed. `paystack-charge` must return either `authorizationUrl` or `authorization_url`, and its Paystack initialize call must set a callback/return URL.
+Keep `paystack-charge` and `paystack-verify` deployed. `paystack-charge` handles marketplace orders plus `verification` and `boost` purchases (server-authoritative pricing in `supabase/functions/paystack-charge/index.ts`), and must return either `authorizationUrl` or `authorization_url` with a Paystack callback/return URL. `paystack-verify` and `paystack-webhook` both fulfill paid verification/boost purchases through `fulfill_user_purchase`, so activation works even if the buyer closes the app after paying.
 
 Example Paystack initialize payload:
 

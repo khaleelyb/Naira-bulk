@@ -267,6 +267,46 @@ export const getOrders = async (): Promise<Order[]> => {
   } catch (e) { console.error('getOrders:', e); return []; }
 };
 
+// ── Verification / boost purchases ────────────────────────────────────────────
+export interface UserPurchase {
+  id: string;
+  userId: string;
+  purpose: 'verification' | 'boost';
+  boostDays: number | null;
+  amount: number;
+  currency: string;
+  status: string;
+  reference: string;
+  buyerEmail: string | null;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+const rowToPurchase = (p: any): UserPurchase => ({
+  id: p.id,
+  userId: p.user_id,
+  purpose: p.purpose,
+  boostDays: p.boost_days ?? null,
+  amount: Number(p.amount ?? 0),
+  currency: p.currency ?? 'NGN',
+  status: p.status,
+  reference: p.paystack_reference,
+  buyerEmail: p.buyer_email ?? null,
+  createdAt: p.created_at,
+  completedAt: p.completed_at ?? null,
+});
+
+export const getPurchases = async (): Promise<UserPurchase[]> => {
+  try {
+    const { data, error } = await supabase
+      .from('user_purchases')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (error) throw error;
+    return (data || []).map(rowToPurchase);
+  } catch (e) { console.error('getPurchases:', e); return []; }
+};
+
 export const updateOrderStatus = async (
   orderId: string,
   status: Order['status'],

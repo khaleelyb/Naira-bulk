@@ -1,5 +1,6 @@
 // Supabase Edge Function: paystack-verify
-// Verifies a Paystack transaction and marks the matching order as paid.
+// Verifies a Paystack transaction and marks the matching order as paid or
+// fulfills a verification/boost purchase.
 // Secret: PAYSTACK_SECRET_KEY
 
 import { createClient } from 'npm:@supabase/supabase-js@2.39.0';
@@ -94,6 +95,45 @@ const notifyPaidOrder = async (admin: any, order: any): Promise<void> => {
   }
 };
 
+const formatBoostUntil = (value: unknown): string => {
+  if (!value) return '';
+  const date = new Date(String(value));
+  if (Number.isNaN(date.getTime())) return '';
+  try {
+    return date.toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' });
+  } catch {
+    return date.toISOString().slice(0, 10);
+  }
+};
+
+const notifyPurchase = async (admin: any, purchase: any, fulfillment: any): Promise<void> => {
+  try {
+    const { data: user } = await admin
+      .from('users')
+      .select('telegram_id')
+      .eq('id', purchase.user_id)
+      .maybeSingle();
+    if (!user?.telegram_id) return;
+
+    if (purchase.purpose === 'verification') {
+      await sendTelegram(
+        user.telegram_id,
+        `✅ <b>Verification confirmed</b>\n\nYour Verified badge is now active on NairaBulk. Buyers will see the blue check on your profile and listings.`
+      );
+      return;
+    }
+
+    const days = Number(purchase.boost_days) || 0;
+    const until = formatBoostUntil(fulfillment?.boostedUntil);
+    await sendTelegram(
+      user.telegram_id,
+      `🚀 <b>Boost activated</b>\n\nYour listings are now featured for <b>${days} day${days === 1 ? '' : 's'}</b>${until ? `, active until <b>${until}</b>` : ''}.`
+    );
+  } catch (error) {
+    console.error('notifyPurchase failed:', error);
+  }
+};
+
 Deno.serve(async req => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
@@ -130,20 +170,47 @@ Deno.serve(async req => {
       .eq('korapay_reference', reference)
       .maybeSingle();
     if (orderError) throw orderError;
-    if (!order) return json({ error: 'Order not found.' }, 404);
 
-    const isParticipant = order.buyer_id === user.id || order.seller_id === user.id;
+    let purchase: any = null;
+    if (!order) {
+      const { data, error: purchaseError } = await admin
+        .from('user_purchases')
+        .select('id, user_id, purpose, boost_days, amount, currency, status, paystack_reference')
+        .eq('paystack_reference', reference)
+        .maybeSingle();
+      if (purchaseError) throw purchaseError;
+      purchase = data;
+      if (!purchase) return json({ error: 'Payment not found.' }, 404);
+    }
+
+    const isParticipant = order
+      ? (order.buyer_id === user.id || order.seller_id === user.id)
+      : purchase.user_id === user.id;
     if (!isParticipant) {
       const { data: profile } = await admin
         .from('users')
         .select('is_admin')
         .eq('id', user.id)
         .maybeSingle();
-      if (!profile?.is_admin) return json({ error: 'You cannot verify this order.' }, 403);
+      if (!profile?.is_admin) {
+        return json({ error: order ? 'You cannot verify this order.' : 'You cannot verify this payment.' }, 403);
+      }
     }
 
-    if (['success', 'shipped', 'delivered', 'completed', 'disputed'].includes(order.status)) {
-      return json({ status: 'success', transactionRef: reference, orderId: order.id });
+    if (order) {
+      if (['success', 'shipped', 'delivered', 'completed', 'disputed'].includes(order.status)) {
+        return json({ status: 'success', transactionRef: reference, orderId: order.id, kind: 'order' });
+      }
+    } else if (purchase.status === 'success') {
+      return json({
+        status: 'success',
+        transactionRef: reference,
+        purchaseId: purchase.id,
+        kind: 'monetization',
+        purpose: purchase.purpose,
+        boostDays: purchase.boost_days,
+        applied: false,
+      });
     }
 
     const paystackResponse = await fetch(
@@ -160,9 +227,9 @@ Deno.serve(async req => {
     const transaction = paystackData.data ?? {};
     const transactionStatus = typeof transaction.status === 'string' ? transaction.status : 'failed';
     const paidAmount = Number(transaction.amount);
-    const expectedAmount = Math.round(Number(order.amount) * 100);
+    const expectedAmount = Math.round(Number(order ? order.amount : purchase.amount) * 100);
     const paidCurrency = typeof transaction.currency === 'string' ? transaction.currency.toUpperCase() : '';
-    const expectedCurrency = String(order.currency ?? 'NGN').toUpperCase();
+    const expectedCurrency = String((order ? order.currency : purchase.currency) ?? 'NGN').toUpperCase();
     const matches =
       transactionStatus === 'success' &&
       transaction.reference === reference &&
@@ -170,32 +237,61 @@ Deno.serve(async req => {
       paidCurrency === expectedCurrency;
 
     if (!matches) {
-      if (['failed', 'reversed'].includes(transactionStatus) && ['pending', 'processing'].includes(order.status)) {
-        await admin
-          .from('orders')
-          .update({ status: 'failed', updated_at: new Date().toISOString() })
-          .eq('id', order.id);
+      if (['failed', 'reversed'].includes(transactionStatus)) {
+        if (order && ['pending', 'processing'].includes(order.status)) {
+          await admin
+            .from('orders')
+            .update({ status: 'failed', updated_at: new Date().toISOString() })
+            .eq('id', order.id);
+        }
+        if (purchase && ['pending', 'processing'].includes(purchase.status)) {
+          await admin
+            .from('user_purchases')
+            .update({ status: 'failed', updated_at: new Date().toISOString() })
+            .eq('id', purchase.id);
+        }
       }
       return json({
         status: transactionStatus === 'success' ? 'failed' : transactionStatus,
         transactionRef: reference,
-        orderId: order.id,
+        ...(order
+          ? { orderId: order.id, kind: 'order' }
+          : { purchaseId: purchase.id, kind: 'monetization', purpose: purchase.purpose, boostDays: purchase.boost_days }),
       });
     }
 
-    const { data: updatedRows, error: updateError } = await admin
-      .from('orders')
-      .update({ status: 'success', updated_at: new Date().toISOString() })
-      .eq('id', order.id)
-      .in('status', ['pending', 'processing'])
-      .select('id');
-    if (updateError) throw updateError;
+    if (order) {
+      const { data: updatedRows, error: updateError } = await admin
+        .from('orders')
+        .update({ status: 'success', updated_at: new Date().toISOString() })
+        .eq('id', order.id)
+        .in('status', ['pending', 'processing'])
+        .select('id');
+      if (updateError) throw updateError;
 
-    if (updatedRows && updatedRows.length > 0) {
-      await notifyPaidOrder(admin, order);
+      if (updatedRows && updatedRows.length > 0) {
+        await notifyPaidOrder(admin, order);
+      }
+
+      return json({ status: 'success', transactionRef: reference, orderId: order.id, kind: 'order' });
     }
 
-    return json({ status: 'success', transactionRef: reference, orderId: order.id });
+    const { data: fulfillment, error: fulfillmentError } = await admin.rpc('fulfill_user_purchase', {
+      p_purchase_id: purchase.id,
+    });
+    if (fulfillmentError) throw fulfillmentError;
+    const applied = !!(fulfillment && (fulfillment as any).applied);
+    if (applied) await notifyPurchase(admin, purchase, fulfillment);
+
+    return json({
+      status: 'success',
+      transactionRef: reference,
+      purchaseId: purchase.id,
+      kind: 'monetization',
+      purpose: purchase.purpose,
+      boostDays: purchase.boost_days,
+      applied,
+    });
   } catch (error) {
     console.error('paystack-verify failed:', error);
     return json({ error: error instanceof Error ? error.message : 'Could not verify payment.' }, 500);

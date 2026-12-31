@@ -55,7 +55,15 @@ npm run build
 
 ## Supabase Setup
 
-For a **new Supabase project**, run `supabase/migrations/20261231000000_marketplace_schema.sql` in the Supabase SQL Editor. It creates the marketplace tables, indexes, profile trigger, order transition functions, storage buckets, realtime publication entries, and row-level security policies.
+For a **new Supabase project**, run the SQL files in `supabase/migrations/` in order in the Supabase SQL Editor:
+
+1. `20261231000000_marketplace_schema.sql` — marketplace tables, profile trigger, order transition functions, storage buckets, realtime publication entries, and row-level security policies.
+2. `20261231010000_public_telegram_contact.sql` — exposes the public Telegram username safely.
+3. `20261231020000_realtime_marketplace.sql` — enables realtime updates and replica identity.
+4. `20261231030000_username_login_and_admin.sql` — username login RPC and primary admin flag.
+5. `20261231040000_monetization_purchases.sql` — paid verification and boost purchase records plus fulfillment RPC.
+
+Paid verification and boosts use Paystack through the `paystack-charge`, `paystack-verify`, and `paystack-webhook` Edge Functions. Launch prices live in `utils/monetization.ts` and `supabase/functions/paystack-charge/index.ts` (the Edge Function is authoritative). Keep both in sync when changing prices, then redeploy `paystack-charge`.
 
 The app uses Supabase Auth email/password accounts. Enable email/password under **Authentication → Providers**; if email confirmations are enabled, users must confirm before logging in. Passwords are handled by Supabase Auth and are never stored in `public.users`.
 

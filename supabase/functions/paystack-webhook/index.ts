@@ -82,6 +82,45 @@ const notifyPaidOrder = async (supabase: any, order: any): Promise<void> => {
   }
 };
 
+const formatBoostUntil = (value: unknown): string => {
+  if (!value) return '';
+  const date = new Date(String(value));
+  if (Number.isNaN(date.getTime())) return '';
+  try {
+    return date.toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' });
+  } catch {
+    return date.toISOString().slice(0, 10);
+  }
+};
+
+const notifyPurchase = async (supabase: any, purchase: any, fulfillment: any): Promise<void> => {
+  try {
+    const { data: user } = await supabase
+      .from('users')
+      .select('telegram_id')
+      .eq('id', purchase.user_id)
+      .maybeSingle();
+    if (!user?.telegram_id) return;
+
+    if (purchase.purpose === 'verification') {
+      await sendTelegram(
+        user.telegram_id,
+        `✅ <b>Verification confirmed</b>\n\nYour Verified badge is now active on NairaBulk. Buyers will see the blue check on your profile and listings.`
+      );
+      return;
+    }
+
+    const days = Number(purchase.boost_days) || 0;
+    const until = formatBoostUntil(fulfillment?.boostedUntil);
+    await sendTelegram(
+      user.telegram_id,
+      `🚀 <b>Boost activated</b>\n\nYour listings are now featured for <b>${days} day${days === 1 ? '' : 's'}</b>${until ? `, active until <b>${until}</b>` : ''}.`
+    );
+  } catch (error) {
+    console.error('notifyPurchase failed:', error);
+  }
+};
+
 Deno.serve(async req => {
   if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
 
@@ -118,30 +157,61 @@ Deno.serve(async req => {
       .maybeSingle();
     if (lookupError) throw lookupError;
 
-    if (!order) return new Response('Order not found', { status: 404 });
-    if (order.status === 'success') return new Response('already processed', { status: 200 });
+    if (order) {
+      if (order.status === 'success') return new Response('already processed', { status: 200 });
+
+      const paidAmount = Number(event.data?.amount);
+      const expectedAmount = Math.round(Number(order.amount) * 100);
+      const paidCurrency = typeof event.data?.currency === 'string'
+        ? event.data.currency.toUpperCase()
+        : '';
+      const expectedCurrency = String(order.currency ?? 'NGN').toUpperCase();
+      if (paidAmount !== expectedAmount || paidCurrency !== expectedCurrency) {
+        console.error('Webhook amount mismatch', { reference, paidAmount, expectedAmount, paidCurrency, expectedCurrency });
+        return new Response('Payment mismatch', { status: 400 });
+      }
+
+      const { data: updatedRows, error } = await supabase
+        .from('orders')
+        .update({ status: 'success', updated_at: new Date().toISOString() })
+        .eq('id', order.id)
+        .in('status', ['pending', 'processing'])
+        .select('id');
+      if (error) throw error;
+
+      if (updatedRows && updatedRows.length > 0) {
+        await notifyPaidOrder(supabase, order);
+      }
+
+      return new Response('ok', { status: 200 });
+    }
+
+    const { data: purchase, error: purchaseError } = await supabase
+      .from('user_purchases')
+      .select('id, user_id, purpose, boost_days, amount, currency, status')
+      .eq('paystack_reference', reference)
+      .maybeSingle();
+    if (purchaseError) throw purchaseError;
+    if (!purchase) return new Response('Order not found', { status: 404 });
+    if (purchase.status === 'success') return new Response('already processed', { status: 200 });
 
     const paidAmount = Number(event.data?.amount);
-    const expectedAmount = Math.round(Number(order.amount) * 100);
+    const expectedAmount = Math.round(Number(purchase.amount) * 100);
     const paidCurrency = typeof event.data?.currency === 'string'
       ? event.data.currency.toUpperCase()
       : '';
-    const expectedCurrency = String(order.currency ?? 'NGN').toUpperCase();
+    const expectedCurrency = String(purchase.currency ?? 'NGN').toUpperCase();
     if (paidAmount !== expectedAmount || paidCurrency !== expectedCurrency) {
-      console.error('Webhook amount mismatch', { reference, paidAmount, expectedAmount, paidCurrency, expectedCurrency });
+      console.error('Purchase webhook amount mismatch', { reference, paidAmount, expectedAmount, paidCurrency, expectedCurrency });
       return new Response('Payment mismatch', { status: 400 });
     }
 
-    const { data: updatedRows, error } = await supabase
-      .from('orders')
-      .update({ status: 'success', updated_at: new Date().toISOString() })
-      .eq('id', order.id)
-      .in('status', ['pending', 'processing'])
-      .select('id');
-    if (error) throw error;
-
-    if (updatedRows && updatedRows.length > 0) {
-      await notifyPaidOrder(supabase, order);
+    const { data: fulfillment, error: fulfillmentError } = await supabase.rpc('fulfill_user_purchase', {
+      p_purchase_id: purchase.id,
+    });
+    if (fulfillmentError) throw fulfillmentError;
+    if (fulfillment && (fulfillment as any).applied) {
+      await notifyPurchase(supabase, purchase, fulfillment);
     }
 
     return new Response('ok', { status: 200 });

@@ -1,6 +1,8 @@
 import { supabase } from './supabase_client';
+import type { MonetizationPurpose } from '../utils/monetization';
 
 export interface InitiatePaymentParams {
+  purpose?: 'order';
   productId: string;
   productTitle: string;
   amount: number;
@@ -12,9 +14,20 @@ export interface InitiatePaymentParams {
   sellerId?: string;
 }
 
+export interface InitiateMonetizationParams {
+  purpose: MonetizationPurpose;
+  boostDays?: number;
+  email: string;
+  name?: string;
+}
+
 export interface PaymentInitResult {
   reference: string;
-  orderId: string;
+  orderId?: string;
+  purchaseId?: string;
+  kind?: 'order' | 'monetization';
+  purpose?: MonetizationPurpose;
+  boostDays?: number | null;
   amount: number;
   currency: string;
   customer: { name: string; email: string };
@@ -28,6 +41,11 @@ export interface PaymentVerifyResult {
   status: string;
   transactionRef?: string;
   orderId?: string;
+  purchaseId?: string;
+  kind?: 'order' | 'monetization';
+  purpose?: MonetizationPurpose;
+  boostDays?: number | null;
+  applied?: boolean;
 }
 
 export interface PendingPayment {
@@ -35,6 +53,8 @@ export interface PendingPayment {
   orderId: string;
   userId: string;
   createdAt: number;
+  kind?: 'order' | 'monetization';
+  purpose?: MonetizationPurpose;
 }
 
 const PENDING_PAYMENTS_KEY = 'nairabulk-pending-payments';
@@ -72,14 +92,35 @@ export const getPendingPayments = (userId?: string): PendingPayment[] => {
 export const addPendingPayment = (
   reference: string,
   orderId: string,
-  userId: string
+  userId: string,
+  meta?: Pick<PendingPayment, 'kind' | 'purpose'>
 ): void => {
   const existing = getPendingPayments().filter(p => p.reference !== reference);
-  writePendingPayments([...existing, { reference, orderId, userId, createdAt: Date.now() }]);
+  writePendingPayments([...existing, {
+    reference,
+    orderId,
+    userId,
+    createdAt: Date.now(),
+    ...(meta?.kind ? { kind: meta.kind } : {}),
+    ...(meta?.purpose ? { purpose: meta.purpose } : {}),
+  }]);
 };
 
 export const removePendingPayment = (reference: string): void => {
   writePendingPayments(getPendingPayments().filter(p => p.reference !== reference));
+};
+
+const extractFunctionError = async (error: any, fallback: string): Promise<string> => {
+  try {
+    const context = error?.context;
+    if (context && typeof context.json === 'function') {
+      const body = await context.json();
+      if (body && typeof body.error === 'string' && body.error) return body.error;
+    }
+  } catch {
+    /* response body may already be consumed or unavailable */
+  }
+  return typeof error?.message === 'string' && error.message ? error.message : fallback;
 };
 
 export const initiatePayment = async (
@@ -92,6 +133,29 @@ export const initiatePayment = async (
     if (error) { console.error('initiatePayment error:', error); return null; }
     return data as PaymentInitResult;
   } catch (err) { console.error('initiatePayment unexpected error:', err); return null; }
+};
+
+export const initiateMonetizationPayment = async (
+  params: InitiateMonetizationParams
+): Promise<{ data: PaymentInitResult | null; error: string | null }> => {
+  try {
+    const { data, error } = await supabase.functions.invoke('paystack-charge', {
+      body: {
+        purpose: params.purpose,
+        boostDays: params.boostDays,
+        buyerEmail: params.email,
+        buyerName: params.name ?? '',
+      },
+    });
+    if (error) {
+      console.error('initiateMonetizationPayment error:', error);
+      return { data: null, error: await extractFunctionError(error, 'Could not initialize payment. Please try again.') };
+    }
+    return { data: data as PaymentInitResult, error: null };
+  } catch (err) {
+    console.error('initiateMonetizationPayment unexpected error:', err);
+    return { data: null, error: err instanceof Error ? err.message : 'Could not initialize payment. Please try again.' };
+  }
 };
 
 export const verifyPayment = async (

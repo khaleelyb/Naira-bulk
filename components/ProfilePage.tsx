@@ -6,7 +6,10 @@ import { HelpSupportPage } from './HelpSupportPage';
 import { ChangePasswordModal } from './ChangePasswordModal';
 import { PrivacyPage } from './PrivacyPage';
 import { TermsPage } from './TermsPage';
+import { MonetizationModal } from './MonetizationModal';
 import { CATEGORIES } from '../constants';
+import { VERIFICATION_PRICE_NGN, BOOST_PLANS, formatNaira, isActiveBoost } from '../utils/monetization';
+import type { PaymentVerifyResult } from '../services/paymentService';
 
 
 const VerifiedBadge = () => (
@@ -30,6 +33,7 @@ interface ProfilePageProps {
   theme: Theme;
   setTheme: (theme: Theme) => void;
   onChangePassword: (currentPassword: string, newPassword: string) => Promise<boolean>;
+  onMonetizationSuccess: (result: PaymentVerifyResult) => void;
 }
 
 const ThemeSelector: React.FC<{ theme: Theme; setTheme: (t: Theme) => void }> = ({ theme, setTheme }) => (
@@ -57,7 +61,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   currentUser, onLogout, onUpdateProfilePicture, setActivePage,
   userProducts, onMessageSeller, savedProductIds, onToggleSave,
   onSelectProduct, onEditProduct, onDeleteProduct, theme, setTheme,
-  onChangePassword,
+  onChangePassword, onMonetizationSuccess,
 }) => {
   const [newImagePreview, setNewImagePreview] = useState<string | null>(null);
   const [showHelp, setShowHelp] = useState(false);
@@ -65,6 +69,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const [showPrivacy, setShowPrivacy] = useState(false);
   const [showTerms, setShowTerms] = useState(false);
   const [listingCategoryFilter, setListingCategoryFilter] = useState('All');
+  const [monetizationPurpose, setMonetizationPurpose] = useState<'verification' | 'boost' | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   if (!currentUser) {
@@ -86,6 +91,10 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
 
   const isAdmin = currentUser.isAdmin;
   const isSeller = !isAdmin;
+  const boosted = isActiveBoost(currentUser);
+  const boostedUntilLabel = currentUser.boostedUntil
+    ? new Date(currentUser.boostedUntil).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' })
+    : null;
   const listingCategories = Array.from(new Set([...CATEGORIES, ...userProducts.map(p => p.category)]));
   const filteredUserProducts = listingCategoryFilter === 'All'
     ? userProducts
@@ -151,6 +160,14 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                     <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 21v-7.5a.75.75 0 0 1 .75-.75h3a.75.75 0 0 1 .75.75V21m-4.5 0H2.36m11.14 0H18m0 0h3.64m-1.39 0V9.349M3.75 21V9.349m0 0a3.001 3.001 0 0 0 3.75-.615A2.993 2.993 0 0 0 9.75 9.75c.896 0 1.7-.393 2.25-1.016a2.993 2.993 0 0 0 2.25 1.016c.896 0 1.7-.393 2.25-1.015a3.001 3.001 0 0 0 3.75.614m-16.5 0a3.004 3.004 0 0 1-.621-4.72l1.189-1.19A1.5 1.5 0 0 1 5.378 3h13.243a1.5 1.5 0 0 1 1.06.44l1.19 1.189a3 3 0 0 1-.621 4.72M6.75 18h3.75a.75.75 0 0 0 .75-.75V13.5a.75.75 0 0 0-.75-.75H6.75a.75.75 0 0 0-.75.75v3.75c0 .414.336.75.75.75Z" />
                   </svg>
                   Seller
+                </span>
+              )}
+              {isSeller && boosted && (
+                <span className="flex items-center gap-1 bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 text-xs font-bold px-2.5 py-1 rounded-full">
+                  <svg className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
+                    <path fillRule="evenodd" d="M9 4.5a.75.75 0 0 1 .721.544l.813 2.846a3.75 3.75 0 0 0 2.576 2.576l2.846.813a.75.75 0 0 1 0 1.442l-2.846.813a3.75 3.75 0 0 0-2.576 2.576l-.813 2.846a.75.75 0 0 1-1.442 0l-.813-2.846a3.75 3.75 0 0 0-2.576-2.576l-2.846-.813a.75.75 0 0 1 0-1.442l2.846-.813A3.75 3.75 0 0 0 7.466 7.89l.813-2.846A.75.75 0 0 1 9 4.5Z" clipRule="evenodd" />
+                  </svg>
+                  Boosted{boostedUntilLabel ? ` until ${boostedUntilLabel}` : ''}
                 </span>
               )}
             </div>
@@ -229,6 +246,75 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               <path strokeLinecap="round" strokeLinejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
             </svg>
           </button>
+        )}
+
+        {/* Paid verification & boosts */}
+        {isSeller && (
+          <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 overflow-hidden shadow-sm">
+            <div className="px-4 pt-4 pb-2 flex items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-bold text-gray-900 dark:text-white">Grow your store</p>
+                <p className="text-xs text-gray-400">Get verified and boost your listings</p>
+              </div>
+              <span className="text-[9.5px] font-bold uppercase tracking-wide bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400 px-2 py-0.5 rounded-full whitespace-nowrap">
+                Monetization
+              </span>
+            </div>
+            <div className="divide-y divide-gray-50 dark:divide-gray-800">
+              <div className="flex items-center gap-3 px-4 py-3.5">
+                <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-900/20 flex items-center justify-center flex-shrink-0">
+                  <VerifiedBadge />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="font-bold text-sm text-gray-900 dark:text-white flex items-center gap-1.5">
+                    Verified badge
+                    {currentUser.isVerified && (
+                      <span className="text-[9px] font-bold uppercase tracking-wide bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 px-1.5 py-0.5 rounded">Active</span>
+                    )}
+                  </p>
+                  <p className="text-[11.5px] text-gray-400 mt-0.5">
+                    {currentUser.isVerified
+                      ? 'Your blue checkmark is live on your profile and listings.'
+                      : `Blue check on your profile and listings · ${formatNaira(VERIFICATION_PRICE_NGN)} one-time`}
+                  </p>
+                </div>
+                {!currentUser.isVerified && (
+                  <button
+                    onClick={() => setMonetizationPurpose('verification')}
+                    className="flex-shrink-0 bg-[#4338CA] hover:bg-[#3730A3] text-white text-xs font-bold px-3 py-2 rounded-xl transition-colors"
+                  >
+                    Get verified
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-3 px-4 py-3.5">
+                <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-900/20 flex items-center justify-center flex-shrink-0">
+                  <svg className="w-5 h-5 text-amber-500" viewBox="0 0 24 24" fill="currentColor">
+                    <path fillRule="evenodd" d="M9 4.5a.75.75 0 0 1 .721.544l.813 2.846a3.75 3.75 0 0 0 2.576 2.576l2.846.813a.75.75 0 0 1 0 1.442l-2.846.813a3.75 3.75 0 0 0-2.576 2.576l-.813 2.846a.75.75 0 0 1-1.442 0l-.813-2.846a3.75 3.75 0 0 0-2.576-2.576l-2.846-.813a.75.75 0 0 1 0-1.442l2.846-.813A3.75 3.75 0 0 0 7.466 7.89l.813-2.846A.75.75 0 0 1 9 4.5Z" clipRule="evenodd" />
+                  </svg>
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="font-bold text-sm text-gray-900 dark:text-white flex items-center gap-1.5">
+                    Boost listings
+                    {boosted && (
+                      <span className="text-[9px] font-bold uppercase tracking-wide bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 rounded">Active</span>
+                    )}
+                  </p>
+                  <p className="text-[11.5px] text-gray-400 mt-0.5">
+                    {boosted
+                      ? `Featured placement${boostedUntilLabel ? ` until ${boostedUntilLabel}` : ''}.`
+                      : `Featured ads & higher placement · from ${formatNaira(BOOST_PLANS[0].price)}`}
+                  </p>
+                </div>
+                <button
+                  onClick={() => setMonetizationPurpose('boost')}
+                  className="flex-shrink-0 bg-amber-400 hover:bg-amber-500 text-[#0F172A] text-xs font-bold px-3 py-2 rounded-xl transition-colors"
+                >
+                  {boosted ? 'Extend' : 'Boost'}
+                </button>
+              </div>
+            </div>
+          </div>
         )}
 
         {/* Settings Card */}
@@ -345,6 +431,17 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
         onClose={() => setShowChangePassword(false)}
         onChangePassword={onChangePassword}
       />
+
+      {/* Verification / Boost checkout */}
+      {monetizationPurpose && (
+        <MonetizationModal
+          isOpen={!!monetizationPurpose}
+          onClose={() => setMonetizationPurpose(null)}
+          currentUser={currentUser}
+          purpose={monetizationPurpose}
+          onPaymentSuccess={onMonetizationSuccess}
+        />
+      )}
     </div>
   );
 };

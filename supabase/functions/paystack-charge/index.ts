@@ -1,5 +1,6 @@
 // Supabase Edge Function: paystack-charge
-// Initializes a Paystack transaction and creates the corresponding pending order.
+// Initializes a Paystack transaction for either a marketplace order or a paid
+// verification/boost purchase.
 // Secret: PAYSTACK_SECRET_KEY
 
 import { createClient } from 'npm:@supabase/supabase-js@2.39.0';
@@ -21,6 +22,24 @@ const cleanText = (value: unknown, maxLength: number): string =>
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Keep these launch prices in sync with utils/monetization.ts.
+// The server amount is authoritative; client-supplied amounts are never used.
+const VERIFICATION_PRICE_NGN = 2500;
+const BOOST_PRICES_NGN: Record<number, number> = {
+  1: 500,
+  3: 1200,
+  7: 2500,
+  30: 8000,
+};
+
+const resolveAppUrl = (req: Request): string => {
+  const configuredAppUrl = (Deno.env.get('APP_URL') ?? '').trim().replace(/\/+$/, '');
+  const origin = (req.headers.get('Origin') ?? '').trim().replace(/\/+$/, '');
+  return /^https?:\/\//i.test(configuredAppUrl)
+    ? configuredAppUrl
+    : /^https?:\/\//i.test(origin) ? origin : '';
+};
 
 Deno.serve(async req => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
@@ -47,6 +66,125 @@ Deno.serve(async req => {
     const body = await req.json().catch(() => null);
     if (!body || typeof body !== 'object') return json({ error: 'Invalid request.' }, 400);
 
+    const purpose = (cleanText(body.purpose, 24).toLowerCase() || 'order');
+    const admin = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+
+    if (purpose === 'verification' || purpose === 'boost') {
+      const buyerEmail = cleanText(body.buyerEmail, 254).toLowerCase();
+      const buyerName = cleanText(body.buyerName, 120);
+      if (!EMAIL_RE.test(buyerEmail)) return json({ error: 'Please enter a valid email address.' }, 400);
+
+      let boostDays: number | null = null;
+      let amount = VERIFICATION_PRICE_NGN;
+      let title = 'Verified badge';
+
+      if (purpose === 'verification') {
+        const { data: profile, error: profileError } = await admin
+          .from('users')
+          .select('is_verified')
+          .eq('id', user.id)
+          .maybeSingle();
+        if (profileError) throw profileError;
+        if (profile?.is_verified) return json({ error: 'Your account is already verified.' }, 400);
+      } else {
+        const requestedDays = Number(body.boostDays);
+        if (!Number.isInteger(requestedDays) || !Object.prototype.hasOwnProperty.call(BOOST_PRICES_NGN, requestedDays)) {
+          return json({ error: 'Please choose a valid boost duration.' }, 400);
+        }
+        boostDays = requestedDays;
+        amount = BOOST_PRICES_NGN[requestedDays];
+        title = `Boost — ${requestedDays} day${requestedDays === 1 ? '' : 's'}`;
+      }
+
+      const currency = 'NGN';
+      const reference = 'NB_' + crypto.randomUUID().replace(/-/g, '');
+      const appUrl = resolveAppUrl(req);
+      const callbackUrl = appUrl
+        ? appUrl + '/?payment_reference=' + encodeURIComponent(reference) + '#profile'
+        : null;
+
+      const { data: purchase, error: purchaseError } = await admin
+        .from('user_purchases')
+        .insert({
+          user_id: user.id,
+          purpose,
+          boost_days: boostDays,
+          amount,
+          currency,
+          status: 'pending',
+          paystack_reference: reference,
+          buyer_email: buyerEmail,
+        })
+        .select('id')
+        .single();
+      if (purchaseError) throw purchaseError;
+
+      const initializePayload: Record<string, unknown> = {
+        email: buyerEmail,
+        amount: Math.round(amount * 100),
+        currency,
+        reference,
+        metadata: {
+          kind: 'monetization',
+          purchase_id: purchase.id,
+          user_id: user.id,
+          purpose,
+          boost_days: boostDays,
+          custom_fields: [
+            { display_name: 'Purchase', variable_name: 'purchase', value: title },
+            { display_name: 'Account', variable_name: 'account', value: buyerName || user.id },
+          ],
+        },
+      };
+      if (callbackUrl) initializePayload.callback_url = callbackUrl;
+
+      const paystackResponse = await fetch('https://api.paystack.co/transaction/initialize', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + secret,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(initializePayload),
+      });
+      const paystackData = await paystackResponse.json().catch(() => ({}));
+
+      if (!paystackResponse.ok || !paystackData?.status) {
+        await admin
+          .from('user_purchases')
+          .update({ status: 'failed', updated_at: new Date().toISOString() })
+          .eq('id', purchase.id);
+        console.error('Paystack initialize failed:', paystackData);
+        return json({ error: paystackData?.message ?? 'Could not initialize payment.' }, 502);
+      }
+
+      const authorizationUrl = paystackData.data?.authorization_url as string | undefined;
+      if (!authorizationUrl) {
+        await admin
+          .from('user_purchases')
+          .update({ status: 'failed', updated_at: new Date().toISOString() })
+          .eq('id', purchase.id);
+        return json({ error: 'Payment link could not be created.' }, 502);
+      }
+
+      return json({
+        reference,
+        purchaseId: purchase.id,
+        kind: 'monetization',
+        purpose,
+        boostDays,
+        amount,
+        currency,
+        customer: { name: buyerName || 'NairaBulk user', email: buyerEmail },
+        productTitle: title,
+        authorizationUrl,
+        authorization_url: authorizationUrl,
+      });
+    }
+
+    if (purpose !== 'order') return json({ error: 'Unsupported payment purpose.' }, 400);
+
     const productId = cleanText(body.productId, 64);
     const buyerName = cleanText(body.buyerName, 120);
     const buyerEmail = cleanText(body.buyerEmail, 254).toLowerCase();
@@ -58,10 +196,6 @@ Deno.serve(async req => {
     if (!EMAIL_RE.test(buyerEmail)) return json({ error: 'Please enter a valid email address.' }, 400);
     if (buyerPhone.replace(/\D/g, '').length < 7) return json({ error: 'Please enter a valid phone number.' }, 400);
     if (buyerAddress.length < 4) return json({ error: 'Please enter your delivery address.' }, 400);
-
-    const admin = createClient(supabaseUrl, serviceRoleKey, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    });
 
     const { data: product, error: productError } = await admin
       .from('products')
@@ -79,12 +213,7 @@ Deno.serve(async req => {
     const amountKobo = Math.round(amount * 100);
     const currency = 'NGN';
     const reference = 'NB_' + crypto.randomUUID().replace(/-/g, '');
-
-    const configuredAppUrl = (Deno.env.get('APP_URL') ?? '').trim().replace(/\/+$/, '');
-    const origin = (req.headers.get('Origin') ?? '').trim().replace(/\/+$/, '');
-    const appUrl = /^https?:\/\//i.test(configuredAppUrl)
-      ? configuredAppUrl
-      : /^https?:\/\//i.test(origin) ? origin : '';
+    const appUrl = resolveAppUrl(req);
     const callbackUrl = appUrl
       ? appUrl + '/?payment_reference=' + encodeURIComponent(reference) + '#orders'
       : null;
@@ -159,6 +288,7 @@ Deno.serve(async req => {
     return json({
       reference,
       orderId: order.id,
+      kind: 'order',
       amount,
       currency,
       customer: { name: buyerName, email: buyerEmail },

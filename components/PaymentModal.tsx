@@ -144,7 +144,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         return;
       }
 
-      addPendingPayment(result.reference, result.orderId, currentUser.id);
+      addPendingPayment(result.reference, result.orderId ?? '', currentUser.id, { kind: 'order' });
       externalPaymentRef.current = result.reference;
       window.dispatchEvent(new Event('nairabulk:pending-payment'));
 

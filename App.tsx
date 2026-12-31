@@ -20,7 +20,7 @@ import { Product, User, Theme, Message, MessageThread, Page } from './types';
 import { ChatView } from './components/ChatView';
 import { MessageModal } from './components/MessageModal';
 import * as db from './services/dbService';
-import type { Order } from './services/dbService'; // ADDED: Order type import
+import type { Order, UserPurchase } from './services/dbService'; // ADDED: Order type import
 import { isSupabaseConfigured } from './services/supabase_client';
 import { supabase } from './services/supabase_client';
 import { changeUserPassword } from './services/dbService';
@@ -30,6 +30,7 @@ import {
   removePendingPayment,
   verifyPayment,
   type PendingPayment,
+  type PaymentVerifyResult,
 } from './services/paymentService';
 import { SellerOrdersPage } from './components/SellerOrdersPage';
 import { ALL_NIGERIA } from './constants';
@@ -50,6 +51,7 @@ const App: React.FC = () => {
   const [products, setProducts] = useState<Product[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [orders, setOrders] = useState<Order[]>([]); // ADDED: orders state
+  const [purchases, setPurchases] = useState<UserPurchase[]>([]);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [savedProductIds, setSavedProductIds] = useState<Set<string>>(new Set());
   const [threads, setThreads] = useState<MessageThread[]>([]);
@@ -111,13 +113,15 @@ const App: React.FC = () => {
 
   const refreshMarketplaceData = useCallback(async () => {
     try {
-      const [productsData, usersData, threadsData, ordersData] = await Promise.all([
+      const [productsData, usersData, threadsData, ordersData, purchasesData] = await Promise.all([
         db.getProducts(), db.getUsers(), db.getThreads(), db.getOrders(),
+        currentUser?.id ? db.getPurchases() : Promise.resolve([]),
       ]);
       setProducts(productsData);
       setUsers(usersData);
       setThreads(threadsData);
       setOrders(ordersData);
+      setPurchases(purchasesData);
       if (currentUser?.id) {
         const [savedIds, freshUser] = await Promise.all([
           db.getSavedProductIds(currentUser.id),
@@ -142,6 +146,7 @@ const App: React.FC = () => {
     }
 
     const confirmedRefs: string[] = [];
+    const confirmedResults: PaymentVerifyResult[] = [];
     let changed = false;
     for (const payment of pending) {
       const result = await verifyPayment(payment.reference);
@@ -149,6 +154,7 @@ const App: React.FC = () => {
       if (result.status === 'success') {
         removePendingPayment(payment.reference);
         confirmedRefs.push(payment.reference);
+        confirmedResults.push(result);
         changed = true;
       } else if (['failed', 'abandoned', 'reversed'].includes(result.status)) {
         removePendingPayment(payment.reference);
@@ -160,9 +166,15 @@ const App: React.FC = () => {
     setPendingPayments(getPendingPayments(currentUser.id));
     await refreshMarketplaceData();
     if (confirmedRefs.length) {
-      setToast({ message: 'Payment confirmed — your order is now marked as Paid.', id: Date.now() });
+      const single = confirmedResults.length === 1 ? confirmedResults[0] : null;
+      const message = single?.kind === 'monetization' || single?.purpose
+        ? (single.purpose === 'verification'
+            ? '✅ Verification activated — your blue checkmark is live!'
+            : '🚀 Boost activated — your listings are now featured!')
+        : 'Payment confirmed — your order is now marked as Paid.';
+      setToast({ message, id: Date.now() });
       window.dispatchEvent(new CustomEvent('nairabulk:payment-confirmed', {
-        detail: { references: confirmedRefs },
+        detail: { references: confirmedRefs, results: confirmedResults },
       }));
     }
   }, [currentUser?.id, refreshMarketplaceData]);
@@ -281,13 +293,15 @@ const App: React.FC = () => {
   const load = async () => {
     setIsLoading(true);
     try {
-      const [productsData, usersData, threadsData, ordersData] = await Promise.all([
-        db.getProducts(), db.getUsers(), db.getThreads(), db.getOrders()
+      const [productsData, usersData, threadsData, ordersData, purchasesData] = await Promise.all([
+        db.getProducts(), db.getUsers(), db.getThreads(), db.getOrders(),
+        currentUser ? db.getPurchases() : Promise.resolve([])
       ]);
       setProducts(productsData);
       setUsers(usersData);
       setThreads(threadsData);
       setOrders(ordersData);
+      setPurchases(purchasesData);
       if (currentUser) {
         const [savedIds, freshUser] = await Promise.all([
           db.getSavedProductIds(currentUser.id),
@@ -615,6 +629,15 @@ const handleSaveBuyerDetails = async (email: string, address: string, phone: str
     // localStorage auto-updates via the useEffect watching currentUser
   }
 };
+
+  const handleMonetizationSuccess = async (result: PaymentVerifyResult) => {
+    await refreshMarketplaceData();
+    showToast(
+      result.purpose === 'verification'
+        ? '✅ Verified badge activated!'
+        : '🚀 Boost activated!'
+    );
+  };
   // --- PRODUCTS ---
   const handleAddProduct = async (data: Omit<Product, 'id' | 'sellerId' | 'date'>) => {
     if (!currentUser) { setAuthModal({ isOpen: true, view: 'login' }); showToast('Please log in to post.'); return; }
@@ -977,6 +1000,7 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
               products={products} 
               users={users} 
               orders={orders}
+              purchases={purchases}
               currentUser={currentUser} 
               onDeleteProduct={handleAdminDeleteProduct}
               onEditProduct={handleAdminEditProduct}
@@ -1039,6 +1063,7 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
         theme={theme}
         setTheme={setTheme}
         onChangePassword={handleChangePassword}
+        onMonetizationSuccess={handleMonetizationSuccess}
       />
     )
     : (
