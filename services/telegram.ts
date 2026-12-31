@@ -181,7 +181,6 @@ export const loginWithTelegram = async (): Promise<User | null> => {
     const signIn = data as { email?: string; tokenHash?: string } | null;
     if (!signIn?.email || !signIn.tokenHash) return null;
     const { data: authData, error: authError } = await supabase.auth.verifyOtp({
-      email: signIn.email,
       token_hash: signIn.tokenHash,
       type: 'magiclink',
     });

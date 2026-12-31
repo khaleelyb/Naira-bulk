@@ -1,5 +1,6 @@
 // Supabase Edge Function: telegram-auth
-// Deploy with: supabase functions deploy telegram-auth --no-verify-jwt
+// Deploy with JWT verification enabled; the app calls this with its legacy anon key
+// and the function validates Telegram's signed initData itself.
 // Secret: TELEGRAM_BOT_TOKEN
 
 import { createClient } from 'npm:@supabase/supabase-js@2.39.0';

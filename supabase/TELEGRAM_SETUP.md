@@ -12,14 +12,16 @@ supabase secrets set ADMIN_TELEGRAM_IDS=123456789,987654321
 supabase secrets set PAYSTACK_SECRET_KEY=<paystack-secret>
 ```
 
-`ADMIN_TELEGRAM_IDS` is optional. Telegram numeric user IDs, not usernames, are used. The Telegram auth function exchanges Telegram's validated init data for a one-time Supabase Auth magic-link token; keep the function deployed with `--no-verify-jwt` so Telegram can call it before a session exists.
+`ADMIN_TELEGRAM_IDS` is optional. Telegram numeric user IDs, not usernames, are used. The Telegram auth function exchanges Telegram's validated init data for a one-time Supabase Auth magic-link token. Keep JWT verification enabled for `telegram-auth` when the app uses the legacy anon key; the function validates Telegram's signed initData itself.
 
 ## 3. Deploy edge functions
 
 ```bash
-supabase functions deploy telegram-auth --no-verify-jwt
+supabase functions deploy telegram-auth
 supabase functions deploy paystack-webhook --no-verify-jwt
 ```
+
+Keep JWT verification enabled for `paystack-charge` and `paystack-verify` when the app uses the legacy anon key. Disable it only for `paystack-webhook`, which authenticates requests with Paystack's HMAC signature.
 
 Keep `paystack-charge` and `paystack-verify` deployed. `paystack-charge` must return either `authorizationUrl` or `authorization_url`, and its Paystack initialize call must set a callback/return URL.
 
