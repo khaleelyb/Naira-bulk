@@ -38,7 +38,7 @@ import { ALL_NIGERIA } from './constants';
 import { applyAdminGate } from './utils/admin';
 import { canTransitionOrder, isAutoReleasableOrder, ORDER_STATUS_LABELS } from './utils/orderStatus';
 import { captureAttributionFromUrl, clearStoredAttribution, getStoredReferralCode, getStoredUtm, REFERRAL_REWARD_DAYS, rememberReferralCode } from './utils/referral';
-import { parseTelegramPaymentStartParam, parseTelegramStartParam } from './utils/share';
+import { parseTelegramPaymentStartParam, parseTelegramRequestsStartParam, parseTelegramStartParam } from './utils/share';
 import { interleaveBySeller } from './utils/feed';
 import {
   getTelegramStartParam,
@@ -73,6 +73,8 @@ const App: React.FC = () => {
     try { return localStorage.getItem('nairabulk-location') || ALL_NIGERIA; } catch { return ALL_NIGERIA; }
   });
   const [activePage, setActivePage] = useState<Page>('home');
+  const [buyerOrdersInitialTab, setBuyerOrdersInitialTab] = useState<'requests' | null>(null);
+  const [sellerOrdersInitialView, setSellerOrdersInitialView] = useState<'requests' | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [toast, setToast] = useState<{ message: string; id: number } | null>(null);
   const [theme, setTheme] = useState<Theme>(db.getTheme);
@@ -199,6 +201,8 @@ const App: React.FC = () => {
           : null;
       if (targetPage) {
         window.history.pushState({ page: targetPage }, '', `#${targetPage}`);
+        setBuyerOrdersInitialTab(null);
+        setSellerOrdersInitialView(null);
         setSelectedProduct(null);
         setActiveThreadId(null);
         setSelectedCategory(null);
@@ -401,6 +405,19 @@ if (importParam) {
 
     const url = new URL(window.location.href);
     const hashParams = new URLSearchParams(url.hash.replace(/^#/, ''));
+    const requestTarget = parseTelegramRequestsStartParam(getTelegramStartParam());
+    if (requestTarget) {
+      const page: Page = requestTarget === 'seller' ? 'seller-orders' : 'orders';
+      setSellerOrdersInitialView(requestTarget === 'seller' ? 'requests' : null);
+      setBuyerOrdersInitialTab(requestTarget === 'buyer' ? 'requests' : null);
+      window.history.replaceState({ page }, '', url.toString());
+      setSelectedProduct(null);
+      setActiveThreadId(null);
+      setSelectedCategory(null);
+      setSelectedShop(null);
+      setActivePage(page);
+      return;
+    }
     const startTarget = parseTelegramStartParam(getTelegramStartParam());
     if (startTarget?.referralCode) rememberReferralCode(startTarget.referralCode);
     const productId = url.searchParams.get('product') || hashParams.get('product')
@@ -1067,6 +1084,8 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
   const handlePageChange = (page: Page) => {
     if (activePage === page && !selectedProduct && !activeThreadId && !selectedCategory) return;
     window.history.pushState({ page }, '', `#${page}`);
+    setBuyerOrdersInitialTab(null);
+    setSellerOrdersInitialView(null);
     setSelectedProduct(null); setActiveThreadId(null); setSelectedCategory(null); setSelectedShop(null); setActivePage(page);
   };
 
@@ -1245,6 +1264,7 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
               products={products}
               users={users}
               buyRequests={buyRequests}
+              initialTab={buyerOrdersInitialTab ?? undefined}
               onBack={handleBack}
               onUpdateOrderStatus={handleUpdateOrderStatus}
               onOpenProduct={handleSelectProduct}
@@ -1297,6 +1317,7 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
         orders={orders}
         products={products}
         buyRequests={buyRequests}
+        initialView={sellerOrdersInitialView ?? undefined}
         onBack={handleBack}
         onUpdateOrderStatus={handleUpdateOrderStatus}
         onRespondBuyRequest={handleRespondBuyRequest}

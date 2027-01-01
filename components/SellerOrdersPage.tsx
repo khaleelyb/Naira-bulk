@@ -15,6 +15,7 @@ interface SellerOrdersPageProps {
   orders: Order[];
   products: Product[];
   buyRequests?: BuyRequest[];
+  initialView?: 'orders' | 'requests';
   onBack: () => void;
   onUpdateOrderStatus: (orderId: string, status: Order['status']) => void;
   onRespondBuyRequest?: (requestId: string, accept: boolean) => Promise<{ ok: boolean; error?: string | null }>;
@@ -36,10 +37,9 @@ const StatusBadge: React.FC<{ status: string }> = ({ status }) => (
 );
 
 export const SellerOrdersPage: React.FC<SellerOrdersPageProps> = ({
-  currentUser, orders, products, buyRequests = [], onBack, onUpdateOrderStatus, onRespondBuyRequest,
+  currentUser, orders, products, buyRequests = [], initialView, onBack, onUpdateOrderStatus, onRespondBuyRequest,
 }) => {
   const [filter, setFilter] = useState<FilterKey>('all');
-  const [view, setView] = useState<ViewKey>('orders');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [respondingId, setRespondingId] = useState<string | null>(null);
   const [respondError, setRespondError] = useState('');
@@ -66,6 +66,12 @@ export const SellerOrdersPage: React.FC<SellerOrdersPageProps> = ({
   const pendingRequestsCount = useMemo(
     () => myRequests.filter(r => r.status === 'pending' && !isBuyRequestExpired(r)).length,
     [myRequests]
+  );
+
+  // Open on Buy requests whenever the seller has requests waiting for action,
+  // or when a notification/deep link explicitly asks for the requests view.
+  const [view, setView] = useState<ViewKey>(() =>
+    initialView === 'requests' || pendingRequestsCount > 0 ? 'requests' : 'orders'
   );
 
   const handleRespond = async (request: BuyRequest, accept: boolean) => {
@@ -298,6 +304,18 @@ export const SellerOrdersPage: React.FC<SellerOrdersPageProps> = ({
           </div>
         ) : (
         <>
+        {pendingRequestsCount > 0 && (
+          <button
+            onClick={() => setView('requests')}
+            className="w-full flex items-center justify-between gap-3 bg-amber-50 dark:bg-amber-900/15 border border-amber-200 dark:border-amber-800/50 rounded-xl px-3.5 py-3 text-left hover:bg-amber-100/70 dark:hover:bg-amber-900/25 transition-colors"
+          >
+            <span className="flex items-center gap-2 text-[12.5px] font-semibold text-amber-900 dark:text-amber-200">
+              <span className="w-2 h-2 rounded-full bg-amber-500 flex-shrink-0" />
+              You have {pendingRequestsCount} pending buy request{pendingRequestsCount === 1 ? '' : 's'} — Review
+            </span>
+            <svg className="w-4 h-4 text-amber-700 dark:text-amber-300 flex-shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" /></svg>
+          </button>
+        )}
         {/* Filter tabs */}
         <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 overflow-hidden">
           <div className="flex overflow-x-auto" style={{ scrollbarWidth: 'none' }}>

@@ -11,20 +11,21 @@ import {
   isBuyRequestOpen,
 } from '../utils/buyRequest';
 
+type TabKey = 'all' | 'active' | 'completed' | 'disputed' | 'requests';
+
 interface BuyerOrdersPageProps {
   currentUser: User;
   orders: Order[];
   products: Product[];
   users: User[];
   buyRequests?: BuyRequest[];
+  initialTab?: TabKey;
   onBack: () => void;
   onUpdateOrderStatus: (orderId: string, status: Order['status']) => void;
   onOpenProduct?: (product: Product) => void;
   onCancelBuyRequest?: (requestId: string) => Promise<{ ok: boolean; error?: string | null }>;
   onPaymentSuccess?: (reference: string) => void;
 }
-
-type TabKey = 'all' | 'active' | 'completed' | 'disputed' | 'requests';
 
 const STEPS = ['Paid', 'Shipped', 'Delivered', 'Completed'];
 
@@ -54,10 +55,10 @@ const RequestStatusBadge: React.FC<{ status: string; label: string }> = ({ statu
 );
 
 export const BuyerOrdersPage: React.FC<BuyerOrdersPageProps> = ({
-  currentUser, orders, products, users, buyRequests = [], onBack, onUpdateOrderStatus,
+  currentUser, orders, products, users, buyRequests = [], initialTab, onBack, onUpdateOrderStatus,
   onOpenProduct, onCancelBuyRequest, onPaymentSuccess,
 }) => {
-  const [tab, setTab] = useState<TabKey>('all');
+  const [tab, setTab] = useState<TabKey>(initialTab ?? 'all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [payingRequest, setPayingRequest] = useState<BuyRequest | null>(null);

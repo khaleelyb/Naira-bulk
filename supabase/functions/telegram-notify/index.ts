@@ -34,7 +34,26 @@ const formatNaira = (amount: unknown): string => {
   return value.toLocaleString('en-NG', { maximumFractionDigits: 2 });
 };
 
-const sendTelegram = async (chatId: string | number, text: string): Promise<boolean> => {
+const buildMiniAppUrl = (startParam?: string): string | null => {
+  const miniAppUrl = (Deno.env.get('TELEGRAM_MINI_APP_URL') ?? '').trim();
+  if (!/^https?:\/\//i.test(miniAppUrl)) return null;
+  if (!startParam) return miniAppUrl;
+  try {
+    const url = new URL(miniAppUrl);
+    url.searchParams.set('startapp', startParam);
+    return url.toString();
+  } catch {
+    return miniAppUrl;
+  }
+};
+
+type TelegramButton = { text: string; startParam?: string };
+
+const sendTelegram = async (
+  chatId: string | number,
+  text: string,
+  button?: TelegramButton,
+): Promise<boolean> => {
   const token = Deno.env.get('TELEGRAM_BOT_TOKEN');
   if (!token) {
     console.warn('TELEGRAM_BOT_TOKEN is not configured');
@@ -48,10 +67,10 @@ const sendTelegram = async (chatId: string | number, text: string): Promise<bool
     disable_web_page_preview: true,
   };
 
-  const miniAppUrl = (Deno.env.get('TELEGRAM_MINI_APP_URL') ?? '').trim();
-  if (/^https?:\/\//i.test(miniAppUrl)) {
+  const buttonUrl = buildMiniAppUrl(button?.startParam);
+  if (buttonUrl) {
     payload.reply_markup = {
-      inline_keyboard: [[{ text: 'Open NairaBulk', url: miniAppUrl }]],
+      inline_keyboard: [[{ text: button?.text || 'Open NairaBulk', url: buttonUrl }]],
     };
   }
 
@@ -321,10 +340,13 @@ Deno.serve(async req => {
           `Amount: <b>₦${amount}</b>`,
           `Buyer: ${buyerName}`,
           '',
-          'Open NairaBulk → Safe Deal orders → Requests to accept or decline within 24 hours.',
+          'Open NairaBulk → Profile → My Store Orders → Buy requests to accept or decline within 24 hours.',
         ].join('\n');
 
-        const sent = await sendTelegram(seller.telegram_id, text);
+        const sent = await sendTelegram(seller.telegram_id, text, {
+          text: 'Review buy request',
+          startParam: 'seller_requests',
+        });
         return json({ ok: true, sent });
       }
 
@@ -347,7 +369,7 @@ Deno.serve(async req => {
           `<b>${title}</b>`,
           `Amount: <b>₦${amount}</b>`,
           '',
-          'The seller accepted your request. Pay within 24 hours from Safe Deal to start your protected order.',
+          'The seller accepted your request. Pay within 24 hours from Safe Deal → Requests to start your protected order.',
         ].join('\n');
       } else if (request.status === 'declined') {
         text = [
@@ -358,7 +380,13 @@ Deno.serve(async req => {
       }
       if (!text) return json({ ok: true, skipped: 'no notification for this status' });
 
-      const sent = await sendTelegram(buyer.telegram_id, text);
+      const sent = await sendTelegram(
+        buyer.telegram_id,
+        text,
+        request.status === 'approved'
+          ? { text: 'Open Safe Deal requests', startParam: 'buyer_requests' }
+          : undefined,
+      );
       return json({ ok: true, sent });
     }
 

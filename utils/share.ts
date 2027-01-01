@@ -75,6 +75,19 @@ export const parseTelegramPaymentStartParam = (
   return { reference: match[1] };
 };
 
+/**
+ * Payload used by Telegram notifications to open the relevant Safe Deal
+ * requests list directly inside the Mini App.
+ */
+export const parseTelegramRequestsStartParam = (
+  value?: string | null,
+): 'seller' | 'buyer' | null => {
+  const normalized = (value || '').trim().toLowerCase();
+  if (normalized === 'seller_requests') return 'seller';
+  if (normalized === 'buyer_requests') return 'buyer';
+  return null;
+};
+
 export interface TelegramStartTarget {
   type: 'shop' | 'product';
   id: string;
