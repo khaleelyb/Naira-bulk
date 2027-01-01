@@ -27,6 +27,10 @@ export interface User {
   /** Set for accounts created/signed in through the Telegram Mini App. */
   telegramId?: number;
   telegramUsername?: string;
+  /** Personal code used in share links to reward referrals. */
+  referralCode?: string;
+  /** Set when this account was created from someone else's referral link. */
+  referredBy?: string;
 }
 
 export type Theme = 'light' | 'dark' | 'system';

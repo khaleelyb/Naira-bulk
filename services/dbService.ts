@@ -29,6 +29,8 @@ const rowToUser = (u: any): User => ({
     address: u.address ?? undefined,
     telegramId: u.telegram_id ?? undefined,
     telegramUsername: u.telegram_username ?? undefined,
+    referralCode: u.referral_code ?? undefined,
+    referredBy: u.referred_by ?? undefined,
 });
 
 // ── Users ─────────────────────────────────────────────────────────────────────

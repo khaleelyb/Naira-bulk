@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { Icon } from './Icon';
 import { generateAvatar } from '../utils/avatar';
+import { getStoredReferralCode, REFERRAL_REWARD_DAYS } from '../utils/referral';
 
 export interface AuthData {
     email: string;
@@ -80,7 +81,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin, 
                             {view === 'login' ? 'Welcome back' : 'Create account'}
                         </h2>
                         <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
-                            {view === 'login' ? 'Log in to your account' : 'Get started with Kano Stores'}
+                            {view === 'login'
+                              ? 'Log in to your account'
+                              : getStoredReferralCode()
+                                ? `You were invited — you and your friend each get a free ${REFERRAL_REWARD_DAYS}-day boost`
+                                : 'Get started with NairaBulk'}
                         </p>
                     </div>
 

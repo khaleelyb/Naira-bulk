@@ -2,7 +2,9 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Product, User } from '../types';
 import { Icon } from './Icon';
 import { PaymentModal } from './PaymentModal';
+import { ShareButtons } from './ShareButtons';
 import { openTelegramLink } from '../services/telegram';
+import { buildProductUrl, productShareText } from '../utils/share';
 
 const VerifiedBadge = ({ className = 'w-4 h-4' }: { className?: string }) => (
   <svg className={`${className} text-blue-500 flex-shrink-0`} viewBox="0 0 24 24" fill="currentColor" title="Verified">
@@ -284,6 +286,16 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                   This is your listing. Manage it from your profile.
                 </div>
               )}
+
+              {/* Share listing */}
+              <div className="mt-3 pt-3 border-t border-gray-50 dark:border-gray-800">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-2">Share this listing</p>
+                <ShareButtons
+                  url={buildProductUrl(product.id, currentUser?.referralCode)}
+                  text={productShareText(product)}
+                  title={`${product.title} — NairaBulk`}
+                />
+              </div>
 
               {/* Safe Deal trust strip */}
               {!isOwnListing && (

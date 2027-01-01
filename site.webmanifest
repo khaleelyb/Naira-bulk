@@ -1,12 +1,15 @@
 {
   "name": "NairaBulk",
   "short_name": "NairaBulk",
-  "description": "Buy and sell anything in Nigeria. Nationwide delivery.",
+  "description": "Buy and sell anything in Nigeria. Nationwide delivery from verified sellers.",
+  "id": "/",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#f4f2ed",
   "theme_color": "#0f172a",
   "orientation": "portrait",
+  "lang": "en-NG",
   "icons": [
     {
       "src": "/icon-192.png",

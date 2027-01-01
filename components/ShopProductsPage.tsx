@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { User, Product } from '../types';
 import { ProductGrid } from './ProductGrid';
+import { ShareButtons } from './ShareButtons';
+import { buildShopUrl, shopShareText } from '../utils/share';
 
 const VerifiedBadge = () => (
   <svg className="w-5 h-5 text-blue-500 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor" title="Verified">
@@ -29,11 +31,13 @@ interface ShopProductsPageProps {
   onMessageSeller: (product: Product) => void;
   onSelectShop?: (seller: User) => void;
   onBack: () => void;
+  /** Referral code of the viewer, added to shared store links. */
+  referralCode?: string;
 }
 
 export const ShopProductsPage: React.FC<ShopProductsPageProps> = ({
   seller, category = null, products, users, savedProductIds, onToggleSave, onSelectProduct,
-  onMessageSeller, onSelectShop, onBack,
+  onMessageSeller, onSelectShop, onBack, referralCode,
 }) => {
   const [activeCategory, setActiveCategory] = useState<string | null>(category ?? null);
 
@@ -108,6 +112,15 @@ export const ShopProductsPage: React.FC<ShopProductsPageProps> = ({
                 {boosted && <FeaturedSellerBadge />}
               </div>
             </div>
+          </div>
+
+          <div className="mt-4 pt-3 border-t border-black/5 dark:border-gray-800">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-2">Share this store</p>
+            <ShareButtons
+              url={buildShopUrl(seller.id, referralCode)}
+              text={shopShareText(seller)}
+              title={`${seller.name} — NairaBulk`}
+            />
           </div>
         </div>
 

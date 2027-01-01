@@ -62,6 +62,7 @@ For a **new Supabase project**, run the SQL files in `supabase/migrations/` in o
 3. `20261231020000_realtime_marketplace.sql` — enables realtime updates and replica identity.
 4. `20261231030000_username_login_and_admin.sql` — username login RPC and primary admin flag.
 5. `20261231040000_monetization_purchases.sql` — paid verification and boost purchase records plus fulfillment RPC.
+6. `20261231050000_referrals.sql` — personal referral codes, `?ref=CODE` attribution, UTM capture at signup, and a free 3-day boost for both people when a referral signs up.
 
 Paid verification and boosts use Paystack through the `paystack-charge`, `paystack-verify`, and `paystack-webhook` Edge Functions. Launch prices live in `utils/monetization.ts` and `supabase/functions/paystack-charge/index.ts` (the Edge Function is authoritative). Keep both in sync when changing prices, then redeploy `paystack-charge`.
 
@@ -74,6 +75,19 @@ update public.users set is_admin = true where id = '<profile-uuid>';
 ```
 
 The migration is for a fresh database. Existing users and plaintext passwords from older deployments are not automatically imported; use a deliberate account migration and password reset rather than copying those passwords into Supabase.
+
+## Sharing, link previews & PWA
+
+- Share links use query params so social apps can read them:
+  `/?product=<id>&ref=<CODE>`, `/?shop=<id>&ref=<CODE>` and `/?ref=<CODE>`.
+  The app also opens shared links directly.
+- `api/product-meta.ts` injects product/store Open Graph tags for links shared on
+  Vercel (configured in `vercel.json`). Keep `VITE_SUPABASE_URL` and
+  `VITE_SUPABASE_ANON_KEY` available to Vercel Functions (the function also falls
+  back to `env.local`, which is included via `vercel.json`).
+- Public PWA icons, `site.webmanifest` and a minimal `sw.js` live in `public/`.
+  The "Install App" option only appears inside Profile → Settings when the
+  browser fires `beforeinstallprompt`; it never auto-prompts.
 
 ## Tech Stack
 

@@ -1,9 +1,33 @@
 {
   "rewrites": [
     {
+      "source": "/",
+      "has": [
+        {
+          "type": "query",
+          "key": "product"
+        }
+      ],
+      "destination": "/api/product-meta"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "query",
+          "key": "shop"
+        }
+      ],
+      "destination": "/api/product-meta"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }
-  ]
+  ],
+  "functions": {
+    "api/product-meta.ts": {
+      "includeFiles": "env.local"
+    }
+  }
 }
-

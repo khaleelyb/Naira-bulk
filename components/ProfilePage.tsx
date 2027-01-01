@@ -1,7 +1,11 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Icon } from './Icon';
 import { User, Product, Theme, Page } from '../types';
 import { ProductGrid } from './ProductGrid';
+import { ShareButtons } from './ShareButtons';
+import { buildInviteUrl, buildShopUrl, inviteShareText, shopShareText } from '../utils/share';
+import { REFERRAL_REWARD_DAYS } from '../utils/referral';
+import { canInstallPwa, promptInstallPwa, subscribePwaInstall } from '../services/pwa';
 import { HelpSupportPage } from './HelpSupportPage';
 import { ChangePasswordModal } from './ChangePasswordModal';
 import { PrivacyPage } from './PrivacyPage';
@@ -70,7 +74,15 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const [showTerms, setShowTerms] = useState(false);
   const [listingCategoryFilter, setListingCategoryFilter] = useState('All');
   const [monetizationPurpose, setMonetizationPurpose] = useState<'verification' | 'boost' | null>(null);
+  const [installAvailable, setInstallAvailable] = useState(canInstallPwa());
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => subscribePwaInstall(setInstallAvailable), []);
+
+  const handleInstallApp = async () => {
+    await promptInstallPwa();
+    setInstallAvailable(canInstallPwa());
+  };
 
   if (!currentUser) {
     return <div className="text-center py-20"><p>Please log in to see your profile.</p></div>;
@@ -183,6 +195,58 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       </div>
 
       <div className="max-w-2xl mx-auto px-4 sm:px-6 py-6 space-y-4">
+
+        {/* Share my store */}
+        {isSeller && (
+          <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 p-4 shadow-sm">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#EEF2FF] dark:bg-indigo-900/20 flex items-center justify-center flex-shrink-0">
+                <svg className="w-5 h-5 text-[#4338CA]" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 6H5.25A2.25 2.25 0 0 0 3 8.25v10.5A2.25 2.25 0 0 0 5.25 21h10.5A2.25 2.25 0 0 0 18 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25" />
+                </svg>
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-gray-900 dark:text-white">Share my store</p>
+                <p className="text-xs text-gray-400 mt-0.5">One link to all your listings — share it with buyers</p>
+              </div>
+            </div>
+            <ShareButtons
+              className="mt-3"
+              url={buildShopUrl(currentUser.id, currentUser.referralCode)}
+              text={shopShareText(currentUser)}
+              title={`${currentUser.name} — NairaBulk`}
+            />
+          </div>
+        )}
+
+        {/* Referral / invite friends */}
+        {currentUser.referralCode && (
+          <div className="bg-gradient-to-r from-[#EEF2FF] to-amber-50 dark:from-indigo-950/40 dark:to-amber-950/20 rounded-2xl border border-indigo-100 dark:border-indigo-900/40 p-4 shadow-sm">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-sm font-bold text-gray-900 dark:text-white">Invite friends, earn a boost</p>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  When a friend signs up with your link, you both get a free {REFERRAL_REWARD_DAYS}-day listing boost.
+                </p>
+              </div>
+              <span className="flex-shrink-0 text-[9.5px] font-bold uppercase tracking-wide bg-white/80 dark:bg-gray-900/60 text-[#4338CA] dark:text-indigo-300 px-2 py-0.5 rounded-full whitespace-nowrap">
+                +{REFERRAL_REWARD_DAYS} days each
+              </span>
+            </div>
+            <div className="mt-3 flex items-center gap-2 flex-wrap">
+              <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide">Your code</span>
+              <span className="font-mono text-sm font-extrabold tracking-[0.18em] text-[#4338CA] dark:text-indigo-300 bg-white/80 dark:bg-gray-900/60 px-2.5 py-1 rounded-lg border border-indigo-100 dark:border-indigo-900/40 select-all">
+                {currentUser.referralCode}
+              </span>
+            </div>
+            <ShareButtons
+              className="mt-3"
+              url={buildInviteUrl(currentUser.referralCode)}
+              text={inviteShareText(REFERRAL_REWARD_DAYS)}
+              title="Join NairaBulk"
+            />
+          </div>
+        )}
 
         {/* Admin Panel Button */}
         {isAdmin && (
@@ -348,6 +412,25 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
           </button>
 
           <ThemeSelector theme={theme} setTheme={setTheme} />
+
+          {/* Subtle PWA install row — only appears when the browser offers installation */}
+          {installAvailable && (
+            <button
+              onClick={handleInstallApp}
+              className="w-full flex items-center gap-3 px-4 py-3.5 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors text-left"
+            >
+              <div className="w-8 h-8 rounded-xl bg-gray-50 dark:bg-gray-800 flex items-center justify-center flex-shrink-0">
+                <svg className="w-4 h-4 text-gray-500 dark:text-gray-400" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" />
+                </svg>
+              </div>
+              <div className="flex-1">
+                <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Install App</span>
+                <p className="text-xs text-gray-400 mt-0.5">Add NairaBulk to your home screen</p>
+              </div>
+              <Icon name="chevron-right" className="w-4 h-4 text-gray-300 dark:text-gray-600" />
+            </button>
+          )}
 
           <button
             onClick={() => setShowHelp(true)}

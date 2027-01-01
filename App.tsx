@@ -36,6 +36,7 @@ import { SellerOrdersPage } from './components/SellerOrdersPage';
 import { ALL_NIGERIA } from './constants';
 import { applyAdminGate } from './utils/admin';
 import { canTransitionOrder, isAutoReleasableOrder, ORDER_STATUS_LABELS } from './utils/orderStatus';
+import { captureAttributionFromUrl, clearStoredAttribution, getStoredReferralCode, getStoredUtm, REFERRAL_REWARD_DAYS } from './utils/referral';
 import {
   initTelegramWebApp,
   isTelegramMiniApp,
@@ -76,6 +77,7 @@ const App: React.FC = () => {
   });
   const scrollPosition = useRef(0);
   const shouldRestoreScroll = useRef(false);
+  const deepLinkApplied = useRef(false);
 
   // Modals
   const [isAddProductModalOpen, setIsAddProductModalOpen] = useState(false);
@@ -88,6 +90,11 @@ const App: React.FC = () => {
   const [messageModal, setMessageModal] = useState<{ isOpen: boolean; product: Product | null }>({ isOpen: false, product: null });
   const [pendingPayments, setPendingPayments] = useState<PendingPayment[]>([]);
   const paymentReturnRef = useRef<string | null>(null);
+
+  // Remember ?ref=CODE and UTM parameters from shared/marketing links until signup.
+  useEffect(() => {
+    captureAttributionFromUrl();
+  }, []);
 
   // libtl Ads SDK initialization
   useEffect(() => {
@@ -364,6 +371,40 @@ if (importParam) {
   load();
 }, [currentUser?.id]);
 
+  // Open shared deep links: /?product=<id>, /?shop=<id>, /?category=<name>
+  // (also accepts the older #product= / #shop= / #category= format).
+  useEffect(() => {
+    if (isLoading || deepLinkApplied.current) return;
+    deepLinkApplied.current = true;
+
+    const url = new URL(window.location.href);
+    const hashParams = new URLSearchParams(url.hash.replace(/^#/, ''));
+    const productId = url.searchParams.get('product') || hashParams.get('product');
+    const shopId = url.searchParams.get('shop') || hashParams.get('shop');
+    const category = url.searchParams.get('category') || hashParams.get('category');
+    if (!productId && !shopId && !category) return;
+
+    if (productId) {
+      const product = products.find(p => p.id === productId);
+      if (product) {
+        // Keep an in-app back target: external page → home state → product state.
+        window.history.replaceState({ page: 'home' }, '', url.toString());
+        window.history.pushState({ view: 'product', productId, page: 'home' }, '', `#product=${productId}`);
+        setActivePage('home');
+        setSelectedProduct(product);
+      }
+    } else if (shopId) {
+      const seller = users.find(u => u.id === shopId);
+      if (seller) {
+        window.history.replaceState({ page: 'home' }, '', url.toString());
+        window.history.pushState({ view: 'shop', sellerId: shopId, category: null, page: 'home' }, '', `#shop=${shopId}`);
+        setActivePage('home');
+        setSelectedShop(seller);
+      }
+    }
+    if (category) setSelectedCategory(category);
+  }, [isLoading, products, users]);
+
   // --- HISTORY ---
   useEffect(() => {
     const handlePop = (e: PopStateEvent) => {
@@ -579,6 +620,8 @@ useEffect(() => {
 
 const handleRegister = async (data: AuthData) => {
   if (!isSupabaseConfigured) { showToast('Supabase is not configured.'); return; }
+   const referralCode = getStoredReferralCode();
+   const signupUtm = getStoredUtm();
    const { data: authData, error } = await supabase.auth.signUp({
      email: data.email,
      password: data.password,
@@ -587,6 +630,8 @@ const handleRegister = async (data: AuthData) => {
          name: data.name,
          username: data.username,
          profile_picture: data.profilePicture,
+         referral_code: referralCode || undefined,
+         signup_utm: signupUtm || undefined,
        },
      },
   });
@@ -594,6 +639,7 @@ const handleRegister = async (data: AuthData) => {
      showToast(error?.message ?? 'Could not create account.');
      return;
   }
+   clearStoredAttribution();
    setAuthModal({ isOpen: false, view: 'login' });
    if (!authData.session) {
      showToast('Check your email to confirm your account, then log in.');
@@ -605,7 +651,11 @@ const handleRegister = async (data: AuthData) => {
      return;
    }
    setCurrentUser(newUser);
-   showToast(`Welcome, ${newUser.name}!`);
+   showToast(
+     newUser.referredBy
+       ? `Welcome, ${newUser.name}! 🎁 You and your friend each got a free ${REFERRAL_REWARD_DAYS}-day boost.`
+       : `Welcome, ${newUser.name}!`
+   );
 };
 
    const handleLogout = async () => {
@@ -1239,7 +1289,7 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
         }
 
         if (selectedShop) {
-          return <ShopProductsPage seller={selectedShop} category={selectedCategory} products={products} users={users} savedProductIds={savedProductIds} onToggleSave={handleToggleSave} onSelectProduct={handleSelectProduct} onMessageSeller={handleMessageSeller} onSelectShop={handleSelectShop} onBack={handleBack} />;
+          return <ShopProductsPage seller={selectedShop} category={selectedCategory} products={products} users={users} savedProductIds={savedProductIds} onToggleSave={handleToggleSave} onSelectProduct={handleSelectProduct} onMessageSeller={handleMessageSeller} onSelectShop={handleSelectShop} onBack={handleBack} referralCode={currentUser?.referralCode} />;
         }
 
         if (selectedCategory) {
