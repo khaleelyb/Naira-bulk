@@ -1,11 +1,16 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Product, User } from '../types';
 import { CATEGORIES, CATEGORY_ICONS } from '../constants';
 import { ProductGrid } from './ProductGrid';
 import { ProductCard } from './ProductCard';
+import { interleaveBySeller } from '../utils/feed';
 
 const isActiveBoosted = (u: User) =>
   !!u.isBoosted && (!u.boostedUntil || new Date(u.boostedUntil) > new Date());
+
+/** Featured ads carousel caps: enough to show variety without letting one boosted seller fill the top of home. */
+const FEATURED_MAX_ITEMS = 10;
+const FEATURED_MAX_PER_SELLER = 2;
 
 interface HomePageProps {
   products: Product[];
@@ -84,18 +89,38 @@ export const HomePage: React.FC<HomePageProps> = ({
     [users],
   );
 
-  const sortedProducts = useMemo(() => {
-    return [...products].sort((a, b) => {
-      const aB = boostedSellerIds.has(a.sellerId) ? 1 : 0;
-      const bB = boostedSellerIds.has(b.sellerId) ? 1 : 0;
-      return bB - aB;
-    });
-  }, [products, boostedSellerIds]);
+  // Interleave sellers so a single seller uploading many items cannot flood the feed.
+  const sortedProducts = useMemo(
+    () => interleaveBySeller(products, boostedSellerIds),
+    [products, boostedSellerIds],
+  );
 
   // Featured ads = actual product listings from boosted sellers (never shop cards)
   const featuredProducts = useMemo(() => {
     return products.filter(p => boostedSellerIds.has(p.sellerId));
   }, [products, boostedSellerIds]);
+
+  // Preview takes at most two listings per boosted seller, taking turns, and
+  // caps the total so the featured section stays a showcase rather than a dump.
+  const featuredPreview = useMemo(() => {
+    const bySeller = new Map<string, Product[]>();
+    for (const product of featuredProducts) {
+      const list = bySeller.get(product.sellerId);
+      if (list) list.push(product);
+      else bySeller.set(product.sellerId, [product]);
+    }
+    const perSeller = [...bySeller.values()].map(list => list.slice(0, FEATURED_MAX_PER_SELLER));
+    const picked: Product[] = [];
+    for (let round = 0; round < FEATURED_MAX_PER_SELLER; round += 1) {
+      for (const list of perSeller) {
+        if (list[round]) picked.push(list[round]);
+      }
+    }
+    return picked.slice(0, FEATURED_MAX_ITEMS);
+  }, [featuredProducts]);
+
+  const [showAllFeatured, setShowAllFeatured] = useState(false);
+  const visibleFeatured = showAllFeatured ? featuredProducts : featuredPreview;
 
   const handleQuickAction = (key: typeof QUICK_ACTIONS[number]['key']) => {
     if (key === 'sell') {
@@ -177,7 +202,7 @@ export const HomePage: React.FC<HomePageProps> = ({
             </div>
 
             <div className="relative grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 sm:gap-3">
-              {featuredProducts.map(product => (
+              {visibleFeatured.map(product => (
                 <ProductCard
                   key={product.id}
                   product={product}
@@ -190,6 +215,25 @@ export const HomePage: React.FC<HomePageProps> = ({
                 />
               ))}
             </div>
+
+            {featuredProducts.length > featuredPreview.length && (
+              <div className="relative mt-4 flex flex-col items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setShowAllFeatured(open => !open)}
+                  className="px-4 py-2 rounded-xl bg-white/10 border border-white/15 text-white text-xs font-semibold hover:bg-white/15 transition-colors"
+                >
+                  {showAllFeatured
+                    ? 'Show fewer featured ads'
+                    : `Show all ${featuredProducts.length} featured ads`}
+                </button>
+                {!showAllFeatured && (
+                  <span className="text-[11px] text-slate-400">
+                    Showing {visibleFeatured.length} of {featuredProducts.length} promoted listings
+                  </span>
+                )}
+              </div>
+            )}
           </section>
         )}
 

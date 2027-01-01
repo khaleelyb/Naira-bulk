@@ -38,6 +38,7 @@ import { applyAdminGate } from './utils/admin';
 import { canTransitionOrder, isAutoReleasableOrder, ORDER_STATUS_LABELS } from './utils/orderStatus';
 import { captureAttributionFromUrl, clearStoredAttribution, getStoredReferralCode, getStoredUtm, REFERRAL_REWARD_DAYS, rememberReferralCode } from './utils/referral';
 import { parseTelegramStartParam } from './utils/share';
+import { interleaveBySeller } from './utils/feed';
 import {
   getTelegramStartParam,
   initTelegramWebApp,
@@ -1301,6 +1302,8 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
 
         if (selectedCategory) {
           const categoryProducts = homeProducts.filter(product => product.category === selectedCategory);
+          const boostedSellerIds = new Set<string>(users.filter(u => isActiveBoosted(u)).map(u => u.id));
+          const mixedCategoryProducts = interleaveBySeller(categoryProducts, boostedSellerIds);
           return (
             <section className="min-h-screen bg-[#F4F2ED] dark:bg-gray-950 py-5">
               <div className="max-w-7xl mx-auto px-3 sm:px-6">
@@ -1321,7 +1324,7 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
                   </p>
                 </div>
                 <ProductGrid
-                  products={categoryProducts}
+                  products={mixedCategoryProducts}
                   users={users}
                   onMessageSeller={handleMessageSeller}
                   savedProductIds={savedProductIds}
