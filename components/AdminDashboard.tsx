@@ -730,6 +730,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {seller.phone && (
                               <a href={`tel:${seller.phone}`} className="text-indigo-500 hover:text-indigo-600 text-xs font-medium mt-1 block">📞 {seller.phone}</a>
                             )}
+                            {seller.telegramUsername && (
+                              <a href={`https://t.me/${seller.telegramUsername}`} target="_blank" rel="noopener noreferrer" className="text-indigo-500 hover:text-indigo-600 text-xs font-medium mt-1 block">✈️ @{seller.telegramUsername}</a>
+                            )}
+                            {!seller.telegramUsername && seller.telegramId && (
+                              <p className="text-gray-400 text-xs mt-1">Telegram ID: {seller.telegramId}</p>
+                            )}
                           </div>
                         )}
                         <div><p className="text-gray-400 font-semibold uppercase tracking-wide mb-1">Amount</p><p className="text-gray-600 dark:text-gray-300 font-bold">₦{o.amount.toLocaleString()} {o.currency}</p></div>

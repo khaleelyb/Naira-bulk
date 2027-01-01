@@ -42,13 +42,23 @@ async function validateTelegramInitData(initData: string, botToken: string) {
 
   const rawUser = params.get('user');
   if (!rawUser) throw new Error('Missing Telegram user');
-  return JSON.parse(rawUser) as {
-    id: number;
-    first_name?: string;
-    last_name?: string;
-    username?: string;
-    photo_url?: string;
+  return {
+    user: JSON.parse(rawUser) as {
+      id: number;
+      first_name?: string;
+      last_name?: string;
+      username?: string;
+      photo_url?: string;
+    },
+    startParam: params.get('start_param') ?? '',
   };
+}
+
+/** Reads a referral code from a signed `startapp` payload (shop_<uuid>_<REF> or ref_<REF>). */
+function referralCodeFromStartParam(startParam: string): string {
+  if (!startParam) return '';
+  const match = /^(?:(?:shop|product)_[0-9a-f-]{36}_|ref_)([a-zA-Z0-9]{4,16})$/i.exec(startParam.trim());
+  return match ? match[1].toUpperCase() : '';
 }
 
 Deno.serve(async req => {
@@ -64,7 +74,8 @@ Deno.serve(async req => {
     const adminIds = (Deno.env.get('ADMIN_TELEGRAM_IDS') ?? '').split(',').map(v => Number(v.trim())).filter(Boolean);
 
     const { initData } = await req.json();
-    const telegramUser = await validateTelegramInitData(initData, botToken);
+    const { user: telegramUser, startParam } = await validateTelegramInitData(initData, botToken);
+    const referralCode = referralCodeFromStartParam(startParam);
 
     const supabase = createClient(supabaseUrl, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
@@ -90,6 +101,7 @@ Deno.serve(async req => {
           profile_picture: profilePicture,
           telegram_id: String(telegramUser.id),
           telegram_username: telegramUser.username ?? null,
+          ...(referralCode ? { referral_code: referralCode } : {}),
         },
       });
       if (createError) throw createError;

@@ -36,8 +36,10 @@ import { SellerOrdersPage } from './components/SellerOrdersPage';
 import { ALL_NIGERIA } from './constants';
 import { applyAdminGate } from './utils/admin';
 import { canTransitionOrder, isAutoReleasableOrder, ORDER_STATUS_LABELS } from './utils/orderStatus';
-import { captureAttributionFromUrl, clearStoredAttribution, getStoredReferralCode, getStoredUtm, REFERRAL_REWARD_DAYS } from './utils/referral';
+import { captureAttributionFromUrl, clearStoredAttribution, getStoredReferralCode, getStoredUtm, REFERRAL_REWARD_DAYS, rememberReferralCode } from './utils/referral';
+import { parseTelegramStartParam } from './utils/share';
 import {
+  getTelegramStartParam,
   initTelegramWebApp,
   isTelegramMiniApp,
   loginWithTelegram,
@@ -371,16 +373,21 @@ if (importParam) {
   load();
 }, [currentUser?.id]);
 
-  // Open shared deep links: /?product=<id>, /?shop=<id>, /?category=<name>
-  // (also accepts the older #product= / #shop= / #category= format).
+  // Open shared deep links: /?product=<id>, /?shop=<id>, /?category=<name>,
+  // old #product= / #shop= / #category= format, and Telegram Mini App
+  // `startapp` payloads such as shop_<sellerId>_<REF>.
   useEffect(() => {
     if (isLoading || deepLinkApplied.current) return;
     deepLinkApplied.current = true;
 
     const url = new URL(window.location.href);
     const hashParams = new URLSearchParams(url.hash.replace(/^#/, ''));
-    const productId = url.searchParams.get('product') || hashParams.get('product');
-    const shopId = url.searchParams.get('shop') || hashParams.get('shop');
+    const startTarget = parseTelegramStartParam(getTelegramStartParam());
+    if (startTarget?.referralCode) rememberReferralCode(startTarget.referralCode);
+    const productId = url.searchParams.get('product') || hashParams.get('product')
+      || (startTarget?.type === 'product' ? startTarget.id : '');
+    const shopId = url.searchParams.get('shop') || hashParams.get('shop')
+      || (startTarget?.type === 'shop' ? startTarget.id : '');
     const category = url.searchParams.get('category') || hashParams.get('category');
     if (!productId && !shopId && !category) return;
 

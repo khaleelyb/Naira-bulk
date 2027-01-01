@@ -3,7 +3,7 @@ import { Icon } from './Icon';
 import { User, Product, Theme, Page } from '../types';
 import { ProductGrid } from './ProductGrid';
 import { ShareButtons } from './ShareButtons';
-import { buildInviteUrl, buildShopUrl, inviteShareText, shopShareText } from '../utils/share';
+import { buildInviteUrl, buildShopUrl, buildTelegramShopUrl, inviteShareText, shopShareText } from '../utils/share';
 import { REFERRAL_REWARD_DAYS } from '../utils/referral';
 import { canInstallPwa, promptInstallPwa, subscribePwaInstall } from '../services/pwa';
 import { HelpSupportPage } from './HelpSupportPage';
@@ -213,6 +213,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             <ShareButtons
               className="mt-3"
               url={buildShopUrl(currentUser.id, currentUser.referralCode)}
+              telegramUrl={buildTelegramShopUrl(currentUser.id, currentUser.referralCode)}
               text={shopShareText(currentUser)}
               title={`${currentUser.name} — NairaBulk`}
             />

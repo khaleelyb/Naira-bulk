@@ -81,6 +81,14 @@ The migration is for a fresh database. Existing users and plaintext passwords fr
 - Share links use query params so social apps can read them:
   `/?product=<id>&ref=<CODE>`, `/?shop=<id>&ref=<CODE>` and `/?ref=<CODE>`.
   The app also opens shared links directly.
+- Store sharing uses a hybrid link: the Telegram button opens the Telegram Mini
+  App with `?startapp=shop_<sellerId>_<REF>` (falls back to the website link when
+  `VITE_TELEGRAM_MINI_APP_URL` is unset), while WhatsApp, Copy and native share use
+  the website link so previews and non-Telegram buyers keep working. The Mini App
+  reads `start_param` to open the store and `telegram-auth` forwards the referral
+  code on new Telegram signups.
+- When an order is completed the seller receives a Telegram payout notice; payouts
+  are handled manually (seller Telegram contact is shown in Admin order details).
 - `api/product-meta.ts` injects product/store Open Graph tags for links shared on
   Vercel (configured in `vercel.json`). Keep `VITE_SUPABASE_URL` and
   `VITE_SUPABASE_ANON_KEY` available to Vercel Functions (the function also falls

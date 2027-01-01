@@ -83,7 +83,7 @@ const sellerMessages: Record<string, string> = {
   success: '🛒 <b>New paid order</b>\n\n<b>{title}</b>\nAmount: <b>₦{amount}</b>\n\nOpen NairaBulk to ship this order.',
   shipped: '📦 <b>Order shipped</b>\n\n<b>{title}</b> (₦{amount}) was marked as shipped.',
   delivered: '📬 <b>Order delivered</b>\n\n<b>{title}</b> (₦{amount}) was marked delivered. The buyer has 24 hours to confirm.',
-  completed: '✅ <b>Order completed</b>\n\n<b>{title}</b> (₦{amount}) is complete and payment has been released.',
+  completed: '✅ <b>Order completed — payout queued</b>\n\n<b>{title}</b>\nYour payout: <b>₦{amount}</b>\n\nWe\'ll message you here on Telegram to arrange your payout.',
   disputed: '⚠️ <b>Buyer reported a problem</b>\n\nOrder: <b>{title}</b> (₦{amount})\nFunds are on hold while support reviews. Please keep evidence of delivery.',
   cancelled: '❌ <b>Order cancelled</b>\n\n<b>{title}</b> (₦{amount}) has been cancelled.',
 };
@@ -234,7 +234,12 @@ Deno.serve(async req => {
         );
       }
 
-      if (sellerProfile && order.seller_id !== user.id && sellerMessages[status]) {
+      // The payout notice always goes to the seller, even when their own app
+      // triggered the 24-hour auto-completion.
+      if (
+        sellerProfile && sellerMessages[status] &&
+        (order.seller_id !== user.id || status === 'completed')
+      ) {
         addDelivery(
           sellerProfile.telegram_id,
           fillTemplate(sellerMessages[status], title, amount)

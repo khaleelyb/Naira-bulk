@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { User, Product } from '../types';
 import { ProductGrid } from './ProductGrid';
 import { ShareButtons } from './ShareButtons';
-import { buildShopUrl, shopShareText } from '../utils/share';
+import { buildShopUrl, buildTelegramShopUrl, shopShareText } from '../utils/share';
 
 const VerifiedBadge = () => (
   <svg className="w-5 h-5 text-blue-500 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor" title="Verified">
@@ -118,6 +118,7 @@ export const ShopProductsPage: React.FC<ShopProductsPageProps> = ({
             <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-2">Share this store</p>
             <ShareButtons
               url={buildShopUrl(seller.id, referralCode)}
+              telegramUrl={buildTelegramShopUrl(seller.id, referralCode)}
               text={shopShareText(seller)}
               title={`${seller.name} — NairaBulk`}
             />

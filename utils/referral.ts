@@ -50,14 +50,18 @@ export const clearStoredAttribution = (): void => {
  * Reads `?ref=CODE` and UTM parameters from a shared/marketing link and
  * remembers them until the visitor creates an account.
  */
+export const rememberReferralCode = (value?: string | null): void => {
+  try {
+    const code = normalizeReferralCode(value);
+    if (isValidReferralCode(code)) localStorage.setItem(REFERRAL_STORAGE_KEY, code);
+  } catch { /* ignore */ }
+};
+
 export const captureAttributionFromUrl = (): void => {
   try {
     const url = new URL(window.location.href);
 
-    const fromUrl = normalizeReferralCode(url.searchParams.get('ref'));
-    if (isValidReferralCode(fromUrl)) {
-      localStorage.setItem(REFERRAL_STORAGE_KEY, fromUrl);
-    }
+    rememberReferralCode(url.searchParams.get('ref'));
 
     const utm: SignupUtm = getStoredUtm() || {};
     let changed = false;

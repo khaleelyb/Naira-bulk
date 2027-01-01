@@ -30,6 +30,57 @@ export const buildShopUrl = (sellerId: string, referralCode?: string | null): st
 export const buildInviteUrl = (referralCode?: string | null): string =>
   buildAppUrl({ ref: referralCode || undefined });
 
+const getTelegramMiniAppBaseUrl = (): string =>
+  (import.meta.env?.VITE_TELEGRAM_MINI_APP_URL || '').trim().replace(/\/+$/, '');
+
+const normalizeStartParamReferral = (referralCode?: string | null): string =>
+  (referralCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
+
+/**
+ * Payload carried in a Telegram Mini App link's `startapp` parameter.
+ * Telegram allows only letters, digits, "_" and "-" (max 512 chars), so the
+ * UUID and referral code are joined with underscores.
+ */
+export const buildShopStartParam = (sellerId: string, referralCode?: string | null): string => {
+  const ref = normalizeStartParamReferral(referralCode);
+  return `shop_${sellerId}${ref ? `_${ref}` : ''}`;
+};
+
+/**
+ * Telegram-only link for sharing a store: opens the Mini App directly on that
+ * store. Returns undefined when no Mini App URL is configured so callers can
+ * fall back to the regular website link.
+ */
+export const buildTelegramShopUrl = (
+  sellerId: string,
+  referralCode?: string | null,
+): string | undefined => {
+  const base = getTelegramMiniAppBaseUrl();
+  if (!base) return undefined;
+  const separator = base.includes('?') ? '&' : '?';
+  return `${base}${separator}startapp=${buildShopStartParam(sellerId, referralCode)}`;
+};
+
+export interface TelegramStartTarget {
+  type: 'shop' | 'product';
+  id: string;
+  referralCode?: string;
+}
+
+const TELEGRAM_START_TARGET_RE =
+  /^(shop|product)_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_([A-Za-z0-9]{4,16}))?$/i;
+
+export const parseTelegramStartParam = (value?: string | null): TelegramStartTarget | null => {
+  const match = TELEGRAM_START_TARGET_RE.exec((value || '').trim());
+  if (!match) return null;
+  const referralCode = match[3] ? match[3].toUpperCase() : '';
+  return {
+    type: match[1].toLowerCase() as 'shop' | 'product',
+    id: match[2],
+    ...(referralCode ? { referralCode } : {}),
+  };
+};
+
 export const productShareText = (product: Product): string => {
   const location = product.location ? ` (${product.location})` : '';
   return `Check out "${product.title}" — ${formatNaira(product.price)} on NairaBulk${location}. Nationwide delivery in Nigeria.`;

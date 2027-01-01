@@ -2,7 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { copyToClipboard, telegramShareUrl, whatsappShareUrl } from '../utils/share';
 
 interface ShareButtonsProps {
+  /** Website link used for native share, WhatsApp and Copy link. */
   url: string;
+  /** Optional Telegram Mini App link used only by the Telegram button. */
+  telegramUrl?: string;
   text: string;
   title?: string;
   className?: string;
@@ -11,7 +14,7 @@ interface ShareButtonsProps {
 const buttonClass =
   'inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-200 text-xs font-semibold hover:border-[#4338CA] hover:text-[#4338CA] dark:hover:text-indigo-300 transition-colors';
 
-export const ShareButtons: React.FC<ShareButtonsProps> = ({ url, text, title, className = '' }) => {
+export const ShareButtons: React.FC<ShareButtonsProps> = ({ url, telegramUrl, text, title, className = '' }) => {
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<number | null>(null);
   const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
@@ -65,7 +68,7 @@ export const ShareButtons: React.FC<ShareButtonsProps> = ({ url, text, title, cl
         WhatsApp
       </a>
       <a
-        href={telegramShareUrl(url, text)}
+        href={telegramShareUrl(telegramUrl || url, text)}
         target="_blank"
         rel="noopener noreferrer"
         className={buttonClass}

@@ -63,6 +63,22 @@ export const getTelegramInitData = (): string => getWebApp()?.initData ?? '';
 export const getTelegramMiniAppUrl = (): string =>
   (import.meta.env.VITE_TELEGRAM_MINI_APP_URL ?? '').trim();
 
+/**
+ * `startapp` payload of the link that launched the Mini App (e.g.
+ * `shop_<uuid>_<REF>`). Older Telegram clients expose it in the URL query as
+ * `tgWebAppStartParam`.
+ */
+export const getTelegramStartParam = (): string => {
+  const wa = getWebApp();
+  const fromInit = wa?.initDataUnsafe?.start_param;
+  if (typeof fromInit === 'string' && fromInit) return fromInit;
+  try {
+    return new URLSearchParams(window.location.search).get('tgWebAppStartParam') || '';
+  } catch {
+    return '';
+  }
+};
+
 let initialized = false;
 
 /** Tells Telegram the app is ready and makes it use the full available height. */
