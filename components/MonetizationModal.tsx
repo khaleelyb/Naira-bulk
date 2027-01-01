@@ -126,6 +126,7 @@ export const MonetizationModal: React.FC<MonetizationModalProps> = ({
       boostDays: plan?.days,
       email: trimmedEmail,
       name: currentUser.name,
+      returnTo: isTelegramMiniApp() ? 'telegram' : undefined,
     });
 
     if (!result) {

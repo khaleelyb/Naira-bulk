@@ -38,7 +38,7 @@ import { ALL_NIGERIA } from './constants';
 import { applyAdminGate } from './utils/admin';
 import { canTransitionOrder, isAutoReleasableOrder, ORDER_STATUS_LABELS } from './utils/orderStatus';
 import { captureAttributionFromUrl, clearStoredAttribution, getStoredReferralCode, getStoredUtm, REFERRAL_REWARD_DAYS, rememberReferralCode } from './utils/referral';
-import { parseTelegramStartParam } from './utils/share';
+import { parseTelegramPaymentStartParam, parseTelegramStartParam } from './utils/share';
 import { interleaveBySeller } from './utils/feed';
 import {
   getTelegramStartParam,
@@ -192,6 +192,19 @@ const App: React.FC = () => {
       window.dispatchEvent(new CustomEvent('nairabulk:payment-confirmed', {
         detail: { references: confirmedRefs, results: confirmedResults },
       }));
+      const targetPage = single?.kind === 'order' || single?.orderId
+        ? 'orders'
+        : single?.kind === 'monetization'
+          ? 'profile'
+          : null;
+      if (targetPage) {
+        window.history.pushState({ page: targetPage }, '', `#${targetPage}`);
+        setSelectedProduct(null);
+        setActiveThreadId(null);
+        setSelectedCategory(null);
+        setSelectedShop(null);
+        setActivePage(targetPage);
+      }
     }
   }, [currentUser?.id, refreshMarketplaceData]);
 
@@ -202,15 +215,37 @@ const App: React.FC = () => {
     return () => window.removeEventListener('nairabulk:pending-payment', syncPendingPayments);
   }, [currentUser?.id]);
 
-  // Paystack hosted checkout returns via ?payment_reference=... in the browser.
-  // Remember it before clearing the URL; verify once the user is signed in.
+  // Paystack hosted checkout returns via ?payment_reference=... (or Paystack's
+  // default ?trxref=...&reference=... when using the dashboard callback URL).
+  // Telegram Mini App payments return via the Mini App deeplink with
+  // startapp=pay_<reference>. Remember the reference and verify once signed in.
   useEffect(() => {
     const url = new URL(window.location.href);
-    const reference = url.searchParams.get('payment_reference');
-    if (!reference) return;
-    paymentReturnRef.current = reference;
-    url.searchParams.delete('payment_reference');
-    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+    const queryReference =
+      url.searchParams.get('payment_reference') ||
+      url.searchParams.get('reference') ||
+      url.searchParams.get('trxref');
+    if (queryReference) {
+      paymentReturnRef.current = queryReference;
+      url.searchParams.delete('payment_reference');
+      url.searchParams.delete('reference');
+      url.searchParams.delete('trxref');
+      window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+    }
+
+    const paymentStart = parseTelegramPaymentStartParam(getTelegramStartParam());
+    if (paymentStart && !paymentReturnRef.current) {
+      let alreadyHandled = false;
+      try {
+        const handled = JSON.parse(sessionStorage.getItem('nairabulk-tg-pay-handled') || '[]');
+        alreadyHandled = Array.isArray(handled) && handled.includes(paymentStart.reference);
+        if (!alreadyHandled) {
+          handled.push(paymentStart.reference);
+          sessionStorage.setItem('nairabulk-tg-pay-handled', JSON.stringify(handled.slice(-20)));
+        }
+      } catch { /* sessionStorage unavailable */ }
+      if (!alreadyHandled) paymentReturnRef.current = paymentStart.reference;
+    }
   }, []);
 
   useEffect(() => {

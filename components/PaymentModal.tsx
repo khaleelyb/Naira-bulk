@@ -178,6 +178,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
     const result = await initiatePayment({
       purpose: 'order',
+      returnTo: isTelegramMiniApp() ? 'telegram' : undefined,
       requestId: buyRequest.id,
       productId: product.id,
       productTitle: buyRequest.productTitle || product.title,
@@ -222,7 +223,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
       const miniAppUrl = getTelegramMiniAppUrl();
       setErrorMsg(miniAppUrl
-        ? 'Payment opened securely outside Telegram. After payment, return here to track your order.'
+        ? 'Payment opened securely in your browser. After paying, you will be brought back to Telegram automatically.'
         : 'Payment opened securely outside Telegram. After payment, reopen NairaBulk to track your order.');
       setStep('form');
       return;

@@ -61,6 +61,20 @@ export const buildTelegramShopUrl = (
   return `${base}${separator}startapp=${buildShopStartParam(sellerId, referralCode)}`;
 };
 
+/**
+ * Payload used by `paystack-charge` as the Paystack callback URL when a buyer
+ * pays from the Telegram Mini App. Paystack redirects the external browser to
+ * `https://t.me/<bot>/<app>?startapp=pay_<reference>`, which reopens the Mini
+ * App and lets it verify the pending payment.
+ */
+export const parseTelegramPaymentStartParam = (
+  value?: string | null,
+): { reference: string } | null => {
+  const match = /^pay_(NB_[0-9a-f]{32})$/i.exec((value || '').trim());
+  if (!match) return null;
+  return { reference: match[1] };
+};
+
 export interface TelegramStartTarget {
   type: 'shop' | 'product';
   id: string;

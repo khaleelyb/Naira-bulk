@@ -55,6 +55,39 @@ const resolveAppUrl = (req: Request): string => {
     : /^https?:\/\//i.test(origin) ? origin : '';
 };
 
+// Keep in sync with VITE_TELEGRAM_MINI_APP_URL in env.local.
+const DEFAULT_TELEGRAM_MINI_APP_URL = 'https://t.me/Nairabulk_bot/marketplace';
+
+/**
+ * Paystack callback for Telegram Mini App checkouts. Paystack redirects the
+ * external browser to this t.me link after payment, which reopens the Mini App
+ * with startapp=pay_<reference> so the app verifies the payment immediately.
+ */
+const buildTelegramReturnUrl = (reference: string): string | null => {
+  const base = (Deno.env.get('TELEGRAM_MINI_APP_URL') ?? '').trim() || DEFAULT_TELEGRAM_MINI_APP_URL;
+  if (!/^https:\/\/t\.me\//i.test(base)) return null;
+  try {
+    const url = new URL(base);
+    url.searchParams.set('startapp', 'pay_' + reference);
+    return url.toString();
+  } catch {
+    return null;
+  }
+};
+
+const buildCallbackUrl = (
+  appUrl: string,
+  reference: string,
+  hash: string,
+  returnTo: string,
+): string | null => {
+  if (returnTo === 'telegram') {
+    const telegramReturnUrl = buildTelegramReturnUrl(reference);
+    if (telegramReturnUrl) return telegramReturnUrl;
+  }
+  return appUrl ? appUrl + '/?payment_reference=' + encodeURIComponent(reference) + hash : null;
+};
+
 Deno.serve(async req => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
@@ -115,9 +148,8 @@ Deno.serve(async req => {
       const currency = 'NGN';
       const reference = 'NB_' + crypto.randomUUID().replace(/-/g, '');
       const appUrl = resolveAppUrl(req);
-      const callbackUrl = appUrl
-        ? appUrl + '/?payment_reference=' + encodeURIComponent(reference) + '#profile'
-        : null;
+      const returnTo = cleanText(body.returnTo, 16).toLowerCase();
+      const callbackUrl = buildCallbackUrl(appUrl, reference, '#profile', returnTo);
 
       const { data: purchase, error: purchaseError } = await admin
         .from('user_purchases')
@@ -290,9 +322,8 @@ Deno.serve(async req => {
     const productTitle = cleanText(buyRequest.product_title, 200) || product.title;
     const reference = 'NB_' + crypto.randomUUID().replace(/-/g, '');
     const appUrl = resolveAppUrl(req);
-    const callbackUrl = appUrl
-      ? appUrl + '/?payment_reference=' + encodeURIComponent(reference) + '#orders'
-      : null;
+    const returnTo = cleanText(body.returnTo, 16).toLowerCase();
+    const callbackUrl = buildCallbackUrl(appUrl, reference, '#orders', returnTo);
 
     const { data: order, error: orderError } = await admin
       .from('orders')

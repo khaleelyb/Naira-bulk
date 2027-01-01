@@ -3,6 +3,8 @@ import type { MonetizationPurpose } from '../utils/monetization';
 
 export interface InitiatePaymentParams {
   purpose?: 'order';
+  /** 'telegram' makes Paystack redirect back into the Telegram Mini App. */
+  returnTo?: 'telegram';
   /** Approved Safe Deal buy request that authorizes this payment. */
   requestId: string;
   productId: string;
@@ -21,6 +23,8 @@ export interface InitiateMonetizationParams {
   boostDays?: number;
   email: string;
   name?: string;
+  /** 'telegram' makes Paystack redirect back into the Telegram Mini App. */
+  returnTo?: 'telegram';
 }
 
 export interface PaymentInitResult {
@@ -154,6 +158,7 @@ export const initiateMonetizationPayment = async (
         boostDays: params.boostDays,
         buyerEmail: params.email,
         buyerName: params.name ?? '',
+        returnTo: params.returnTo,
       },
     });
     if (error) {
