@@ -20,7 +20,8 @@ import { Product, User, Theme, Message, MessageThread, Page } from './types';
 import { ChatView } from './components/ChatView';
 import { MessageModal } from './components/MessageModal';
 import * as db from './services/dbService';
-import type { Order, UserPurchase } from './services/dbService'; // ADDED: Order type import
+import type { Order, UserPurchase, BuyRequest } from './services/dbService'; // ADDED: Order type import
+import type { BuyRequestDetails } from './components/PaymentModal';
 import { isSupabaseConfigured } from './services/supabase_client';
 import { supabase } from './services/supabase_client';
 import { changeUserPassword } from './services/dbService';
@@ -55,6 +56,8 @@ const App: React.FC = () => {
   const [products, setProducts] = useState<Product[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [orders, setOrders] = useState<Order[]>([]); // ADDED: orders state
+  const [buyRequests, setBuyRequests] = useState<BuyRequest[]>([]);
+  const [, setBuyRequestTick] = useState(0);
   const [purchases, setPurchases] = useState<UserPurchase[]>([]);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [savedProductIds, setSavedProductIds] = useState<Set<string>>(new Set());
@@ -123,15 +126,18 @@ const App: React.FC = () => {
 
   const refreshMarketplaceData = useCallback(async () => {
     try {
-      const [productsData, usersData, threadsData, ordersData, purchasesData] = await Promise.all([
+      if (currentUser?.id) await db.expireBuyRequests();
+      const [productsData, usersData, threadsData, ordersData, purchasesData, buyRequestsData] = await Promise.all([
         db.getProducts(), db.getUsers(), db.getThreads(), db.getOrders(),
         currentUser?.id ? db.getPurchases() : Promise.resolve([]),
+        currentUser?.id ? db.getBuyRequests() : Promise.resolve([]),
       ]);
       setProducts(productsData);
       setUsers(usersData);
       setThreads(threadsData);
       setOrders(ordersData);
       setPurchases(purchasesData);
+      setBuyRequests(buyRequestsData);
       if (currentUser?.id) {
         const [savedIds, freshUser] = await Promise.all([
           db.getSavedProductIds(currentUser.id),
@@ -303,15 +309,18 @@ const App: React.FC = () => {
   const load = async () => {
     setIsLoading(true);
     try {
-      const [productsData, usersData, threadsData, ordersData, purchasesData] = await Promise.all([
+      if (currentUser?.id) await db.expireBuyRequests();
+      const [productsData, usersData, threadsData, ordersData, purchasesData, buyRequestsData] = await Promise.all([
         db.getProducts(), db.getUsers(), db.getThreads(), db.getOrders(),
-        currentUser ? db.getPurchases() : Promise.resolve([])
+        currentUser ? db.getPurchases() : Promise.resolve([]),
+        currentUser ? db.getBuyRequests() : Promise.resolve([]),
       ]);
       setProducts(productsData);
       setUsers(usersData);
       setThreads(threadsData);
       setOrders(ordersData);
       setPurchases(purchasesData);
+      setBuyRequests(buyRequestsData);
       if (currentUser) {
         const [savedIds, freshUser] = await Promise.all([
           db.getSavedProductIds(currentUser.id),
@@ -531,6 +540,7 @@ useEffect(() => {
             currency: o.currency ?? 'NGN',
             status: o.status,
             korapayReference: o.korapay_reference ?? null,
+            buyRequestId: o.buy_request_id ?? null,
             buyerEmail: o.buyer_email ?? null,
             buyerName: o.buyer_name ?? null,
             buyerPhone: o.buyer_phone ?? null,
@@ -561,6 +571,49 @@ useEffect(() => {
 
   return () => { supabase.removeChannel(channel); };
 }, []);
+
+// Realtime: buy requests (Safe Deal request-to-buy flow)
+useEffect(() => {
+  const channel = supabase
+    .channel('buy-requests-realtime')
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'buy_requests' },
+      (payload) => {
+        if (payload.eventType === 'INSERT') {
+          const request = db.mapBuyRequestRow(payload.new as any);
+          setBuyRequests(prev =>
+            prev.some(x => x.id === request.id) ? prev : [request, ...prev]
+          );
+        } else if (payload.eventType === 'UPDATE') {
+          const request = db.mapBuyRequestRow(payload.new as any);
+          setBuyRequests(prev =>
+            prev.some(x => x.id === request.id)
+              ? prev.map(x => x.id === request.id ? request : x)
+              : [request, ...prev]
+          );
+        } else if (payload.eventType === 'DELETE') {
+          setBuyRequests(prev => prev.filter(x => x.id !== payload.old?.id));
+        }
+      }
+    )
+    .subscribe();
+
+  return () => { supabase.removeChannel(channel); };
+}, []);
+
+  // Keep request countdowns fresh and lazily expire stale requests.
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    const timer = window.setInterval(async () => {
+      setBuyRequestTick(t => t + 1);
+      await db.expireBuyRequests();
+      const fresh = await db.getBuyRequests();
+      setBuyRequests(fresh);
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [currentUser?.id]);
+
   const showToast = (msg: string) => setToast({ message: msg, id: Date.now() });
 
   // --- AUTH ---
@@ -780,6 +833,62 @@ const handleSaveBuyerDetails = async (email: string, address: string, phone: str
     } else {
       showToast('Could not update the order. It may have already changed.');
     }
+  };
+
+  // --- BUY REQUESTS (Safe Deal request-to-buy) ---
+  const handleCreateBuyRequest = async (
+    product: Product,
+    details: BuyRequestDetails
+  ): Promise<{ request: BuyRequest | null; error: string | null }> => {
+    if (!currentUser) {
+      return { request: null, error: 'Please sign in to request this item.' };
+    }
+    const result = await db.createBuyRequest({
+      productId: product.id,
+      buyerName: details.name,
+      buyerEmail: details.email,
+      buyerPhone: details.phone,
+      buyerAddress: details.address,
+    });
+    if (result.request) {
+      setBuyRequests(prev =>
+        prev.some(r => r.id === result.request!.id) ? prev : [result.request!, ...prev]
+      );
+      showToast('Request sent! The seller has 24 hours to accept or decline.');
+    }
+    return result;
+  };
+
+  const handleRespondBuyRequest = async (
+    requestId: string,
+    accept: boolean
+  ): Promise<{ ok: boolean; error?: string | null }> => {
+    const result = await db.respondBuyRequest(requestId, accept);
+    if (!result.request) {
+      return { ok: false, error: result.error };
+    }
+    // Accepting closes other pending requests for the item, so reload the list.
+    const fresh = await db.getBuyRequests();
+    setBuyRequests(fresh);
+    showToast(
+      accept
+        ? 'Request accepted — the buyer has 24 hours to pay through Safe Deal.'
+        : 'Request declined.'
+    );
+    return { ok: true, error: null };
+  };
+
+  const handleCancelBuyRequest = async (
+    requestId: string
+  ): Promise<{ ok: boolean; error?: string | null }> => {
+    const result = await db.cancelBuyRequest(requestId);
+    if (!result.request) {
+      if (result.error) showToast(result.error);
+      return { ok: false, error: result.error };
+    }
+    setBuyRequests(prev => prev.map(r => r.id === result.request!.id ? result.request! : r));
+    showToast('Request cancelled.');
+    return { ok: true, error: null };
   };
 
   // Auto-complete delivered orders once the 24-hour buyer review window has passed.
@@ -1016,9 +1125,14 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
           onToggleSave={() => handleToggleSave(selectedProduct.id)}
           onPaymentSuccess={(reference) => {
             showToast('🎉 Payment successful! Funds are held in Safe Deal.');
+            void refreshMarketplaceData();
           }}
           onSaveBuyerDetails={handleSaveBuyerDetails}
           onViewOrders={() => handlePageChange('orders')}
+          buyRequests={buyRequests}
+          orders={orders}
+          onCreateBuyRequest={handleCreateBuyRequest}
+          onCancelBuyRequest={handleCancelBuyRequest}
           onVisitStore={(seller) => handleSelectShop(seller)}
           sellerProductCount={products.filter(p => p.sellerId === selectedProduct.sellerId).length}
         />
@@ -1095,9 +1209,15 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
               orders={orders}
               products={products}
               users={users}
+              buyRequests={buyRequests}
               onBack={handleBack}
               onUpdateOrderStatus={handleUpdateOrderStatus}
               onOpenProduct={handleSelectProduct}
+              onCancelBuyRequest={handleCancelBuyRequest}
+              onPaymentSuccess={() => {
+                showToast('🎉 Payment successful! Funds are held in Safe Deal.');
+                void refreshMarketplaceData();
+              }}
             />
           : <AuthPrompt page="profile" onLoginClick={() => setAuthModal({ isOpen: true, view: 'login' })} />;
      case 'profile':
@@ -1141,8 +1261,10 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
         currentUser={currentUser}
         orders={orders}
         products={products}
+        buyRequests={buyRequests}
         onBack={handleBack}
         onUpdateOrderStatus={handleUpdateOrderStatus}
+        onRespondBuyRequest={handleRespondBuyRequest}
       />
     : <AuthPrompt page="profile" onLoginClick={() => setAuthModal({ isOpen: true, view: 'login' })} />;
         

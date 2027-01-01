@@ -1,10 +1,19 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Product, User } from '../types';
 import { Icon } from './Icon';
-import { PaymentModal } from './PaymentModal';
+import { PaymentModal, type BuyRequestDetails } from './PaymentModal';
 import { ShareButtons } from './ShareButtons';
 import { openTelegramLink } from '../services/telegram';
 import { buildProductUrl, productShareText } from '../utils/share';
+import type { BuyRequest, Order } from '../services/dbService';
+import {
+  ACTIVE_ORDER_STATUSES,
+  BUY_REQUEST_STATUS_LABELS,
+  formatBuyRequestTimeLeft,
+  hasActiveOrderForProduct,
+  isBuyRequestExpired,
+  isBuyRequestOpen,
+} from '../utils/buyRequest';
 
 const VerifiedBadge = ({ className = 'w-4 h-4' }: { className?: string }) => (
   <svg className={`${className} text-blue-500 flex-shrink-0`} viewBox="0 0 24 24" fill="currentColor" title="Verified">
@@ -34,6 +43,15 @@ interface ProductDetailPageProps {
   onPaymentSuccess?: (reference: string) => void;
   onSaveBuyerDetails?: (email: string, address: string, phone: string, name: string) => void;
   onViewOrders?: () => void;
+  /** All Safe Deal buy requests visible to the current user (buyer or seller). */
+  buyRequests?: BuyRequest[];
+  /** Orders visible to the current user, used to show reserved/sold listings. */
+  orders?: Order[];
+  onCreateBuyRequest?: (
+    product: Product,
+    details: BuyRequestDetails
+  ) => Promise<{ request: BuyRequest | null; error: string | null }>;
+  onCancelBuyRequest?: (requestId: string) => Promise<{ ok: boolean; error?: string | null }>;
   /** Opens the seller's storefront */
   onVisitStore?: (seller: User) => void;
   sellerProductCount?: number;
@@ -51,12 +69,17 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   onPaymentSuccess,
   onSaveBuyerDetails,
   onViewOrders,
+  buyRequests = [],
+  orders = [],
+  onCreateBuyRequest,
+  onCancelBuyRequest,
   onVisitStore,
   sellerProductCount = 0,
 }) => {
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
+  const [payRequest, setPayRequest] = useState<BuyRequest | null>(null);
   const [descExpanded, setDescExpanded] = useState(false);
   const [reported, setReported] = useState(false);
 
@@ -65,6 +88,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
     setSelectedImageIndex(0);
     setIsLightboxOpen(false);
     setIsPaymentModalOpen(false);
+    setPayRequest(null);
     setDescExpanded(false);
     setReported(false);
   }, [product.id]);
@@ -106,11 +130,45 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
     `Hi, I'm interested in your "${product.title}" listed on NairaBulk. Is it still available?`
   );
 
-  const handleBuyNow = () => {
+  const handleRequestBuy = () => {
     if (!currentUser) { onLoginClick(); return; }
     if (isOwnListing) return;
+    setPayRequest(null);
     setIsPaymentModalOpen(true);
   };
+
+  const handleOpenApprovedPayment = (request: BuyRequest) => {
+    setPayRequest(request);
+    setIsPaymentModalOpen(true);
+  };
+
+  const handleCancelRequest = async (requestId: string) => {
+    if (!onCancelBuyRequest) return;
+    await onCancelBuyRequest(requestId);
+  };
+
+  const myRequests = currentUser
+    ? buyRequests
+        .filter(r => r.buyerId === currentUser.id && r.productId === product.id)
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    : [];
+  const myOpenRequest = myRequests.find(r => isBuyRequestOpen(r));
+  const myApprovedRequest = myOpenRequest?.status === 'approved' ? myOpenRequest : null;
+  const myPendingRequest = myOpenRequest?.status === 'pending' ? myOpenRequest : null;
+  const lastClosedRequest = myRequests.find(r => !isBuyRequestOpen(r));
+  const lastClosedLabel = lastClosedRequest
+    ? (isBuyRequestExpired(lastClosedRequest) && (lastClosedRequest.status === 'pending' || lastClosedRequest.status === 'approved'))
+      ? 'expired'
+      : (BUY_REQUEST_STATUS_LABELS[lastClosedRequest.status] ?? lastClosedRequest.status).toLowerCase()
+    : '';
+  const myActiveOrder = currentUser
+    ? orders.some(o => o.productId === product.id && o.buyerId === currentUser.id && ACTIVE_ORDER_STATUSES.includes(o.status))
+    : false;
+  const reservedByOther = buyRequests.some(
+    r => r.productId === product.id && r.status === 'approved' && isBuyRequestOpen(r)
+  );
+  const inSafeDealOrder = hasActiveOrderForProduct(orders, product.id);
+  const itemUnavailable = !myApprovedRequest && !myActiveOrder && (reservedByOther || inSafeDealOrder);
 
   const handleReport = () => {
     if (reported) return;
@@ -260,26 +318,115 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
 
               {/* Primary pair of actions */}
               {!isOwnListing ? (
-                <div className="mt-4 grid grid-cols-2 gap-2.5">
-                  <button
-                    onClick={() => onMessageSeller(product)}
-                    className="h-11 flex items-center justify-center gap-1.5 rounded-lg border border-[#4338CA] bg-white dark:bg-gray-900 text-[#4338CA] font-semibold text-sm hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition-colors"
-                  >
-                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 12.76c0 1.6 1.123 2.994 2.707 3.227 1.087.16 2.185.283 3.293.369V21l4.076-4.076a1.526 1.526 0 0 1 1.037-.443 48.282 48.282 0 0 0 5.68-.494c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0 0 12 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018Z" />
-                    </svg>
-                    Message seller
-                  </button>
-                  <button
-                    onClick={handleBuyNow}
-                    className="h-11 flex items-center justify-center gap-1.5 rounded-lg bg-[#4338CA] hover:bg-[#3730A3] active:bg-[#312E81] text-white font-bold text-sm transition-colors shadow-sm shadow-indigo-200 dark:shadow-none"
-                  >
-                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" />
-                    </svg>
-                    Buy with Safe Deal
-                  </button>
-                </div>
+                <>
+                  <div className="mt-4 grid grid-cols-2 gap-2.5">
+                    <button
+                      onClick={() => onMessageSeller(product)}
+                      className="h-11 flex items-center justify-center gap-1.5 rounded-lg border border-[#4338CA] bg-white dark:bg-gray-900 text-[#4338CA] font-semibold text-sm hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition-colors"
+                    >
+                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 12.76c0 1.6 1.123 2.994 2.707 3.227 1.087.16 2.185.283 3.293.369V21l4.076-4.076a1.526 1.526 0 0 1 1.037-.443 48.282 48.282 0 0 0 5.68-.494c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0 0 12 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018Z" />
+                      </svg>
+                      Message seller
+                    </button>
+                    {myActiveOrder ? (
+                      <button
+                        onClick={() => onViewOrders?.()}
+                        className="h-11 flex items-center justify-center gap-1.5 rounded-lg bg-[#4338CA] hover:bg-[#3730A3] active:bg-[#312E81] text-white font-bold text-sm transition-colors shadow-sm shadow-indigo-200 dark:shadow-none"
+                      >
+                        View Safe Deal
+                      </button>
+                    ) : myApprovedRequest ? (
+                      <button
+                        onClick={() => handleOpenApprovedPayment(myApprovedRequest)}
+                        className="h-11 flex items-center justify-center gap-1.5 rounded-lg bg-[#4338CA] hover:bg-[#3730A3] active:bg-[#312E81] text-white font-bold text-sm transition-colors shadow-sm shadow-indigo-200 dark:shadow-none"
+                      >
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+                        </svg>
+                        Pay ₦{myApprovedRequest.amount.toLocaleString()} now
+                      </button>
+                    ) : myPendingRequest ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="h-11 flex items-center justify-center gap-1.5 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 text-amber-700 dark:text-amber-300 font-semibold text-sm cursor-default"
+                      >
+                        Request pending
+                      </button>
+                    ) : itemUnavailable ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="h-11 flex items-center justify-center gap-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 font-semibold text-sm cursor-default"
+                      >
+                        Reserved
+                      </button>
+                    ) : (
+                      <button
+                        onClick={handleRequestBuy}
+                        className="h-11 flex items-center justify-center gap-1.5 rounded-lg bg-[#4338CA] hover:bg-[#3730A3] active:bg-[#312E81] text-white font-bold text-sm transition-colors shadow-sm shadow-indigo-200 dark:shadow-none"
+                      >
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" />
+                        </svg>
+                        Request to buy
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Request / reservation status */}
+                  {myApprovedRequest && (
+                    <div className="mt-2.5 rounded-lg bg-[#EEF2FF] dark:bg-indigo-900/15 border border-indigo-100 dark:border-indigo-800/40 px-3 py-2.5">
+                      <p className="text-[12px] text-[#3730A3] dark:text-indigo-300 leading-relaxed">
+                        <b>Seller accepted your request.</b> Pay ₦{myApprovedRequest.amount.toLocaleString()} within{' '}
+                        <b>{formatBuyRequestTimeLeft(myApprovedRequest)}</b> to start your Safe Deal order.
+                      </p>
+                    </div>
+                  )}
+                  {myPendingRequest && (
+                    <div className="mt-2.5 rounded-lg bg-amber-50 dark:bg-amber-900/10 border border-amber-200 dark:border-amber-800/40 px-3 py-2.5 flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-[12px] font-semibold text-amber-800 dark:text-amber-300">
+                          Request sent — waiting for seller
+                        </p>
+                        <p className="text-[11px] text-amber-700/80 dark:text-amber-400/80 mt-0.5">
+                          Expires in {formatBuyRequestTimeLeft(myPendingRequest)}. You won't be charged until the seller accepts.
+                        </p>
+                      </div>
+                      {onCancelBuyRequest && (
+                        <button
+                          type="button"
+                          onClick={() => handleCancelRequest(myPendingRequest.id)}
+                          className="flex-shrink-0 text-[11.5px] font-semibold text-amber-800 dark:text-amber-300 underline underline-offset-2 hover:text-amber-900"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {itemUnavailable && (
+                    <div className="mt-2.5 rounded-lg bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 px-3 py-2.5">
+                      <p className="text-[12px] text-gray-600 dark:text-gray-300 leading-relaxed">
+                        {inSafeDealOrder
+                          ? 'This item is already in a Safe Deal order.'
+                          : 'This item is reserved for another buyer — awaiting payment.'}
+                      </p>
+                    </div>
+                  )}
+                  {myActiveOrder && (
+                    <div className="mt-2.5 rounded-lg bg-[#EEF2FF] dark:bg-indigo-900/15 border border-indigo-100 dark:border-indigo-800/40 px-3 py-2.5">
+                      <p className="text-[12px] text-[#3730A3] dark:text-indigo-300 leading-relaxed">
+                        You already have an active Safe Deal order for this item. Track it in Safe Deal.
+                      </p>
+                    </div>
+                  )}
+                  {!myOpenRequest && !myActiveOrder && !itemUnavailable && lastClosedRequest && (
+                    <p className="mt-2 text-[11.5px] text-gray-500 dark:text-gray-400">
+                      Your last request was {lastClosedLabel}. You can send a new request.
+                    </p>
+                  )}
+                </>
               ) : (
                 <div className="mt-4 flex items-center gap-2 bg-[#F5F7FF] dark:bg-indigo-900/10 border border-indigo-100 dark:border-indigo-800/40 rounded-lg px-3 py-2.5 text-xs text-gray-600 dark:text-gray-300">
                   <svg className="w-4 h-4 text-[#4338CA] flex-shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M11.25 11.25l.041-.02a.75.75 0 0 1 1.063.852l-.708 2.836a.75.75 0 0 0 1.063.853l.041-.021M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9-3.75h.008v.008H12V8.25Z" /></svg>
@@ -301,7 +448,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
               {!isOwnListing && (
                 <button
                   type="button"
-                  onClick={() => (onViewOrders ? onViewOrders() : handleBuyNow())}
+                  onClick={() => (onViewOrders ? onViewOrders() : handleRequestBuy())}
                   className="mt-2.5 w-full flex items-center gap-2 text-left text-[11px] text-gray-500 dark:text-gray-400 hover:text-[#4338CA] transition-colors"
                 >
                   <svg className="w-3.5 h-3.5 text-[#4338CA] flex-shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" /></svg>
@@ -545,15 +692,19 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
       {currentUser && (
         <PaymentModal
           isOpen={isPaymentModalOpen}
-          onClose={() => setIsPaymentModalOpen(false)}
+          onClose={() => { setIsPaymentModalOpen(false); setPayRequest(null); }}
           product={product}
           currentUser={currentUser}
+          mode={payRequest ? 'pay' : 'request'}
+          buyRequest={payRequest}
+          onCreateRequest={onCreateBuyRequest ? (details) => onCreateBuyRequest(product, details) : undefined}
           onPaymentSuccess={(reference) => {
             setIsPaymentModalOpen(false);
+            setPayRequest(null);
             onPaymentSuccess?.(reference);
           }}
           onSaveBuyerDetails={onSaveBuyerDetails}
-          onViewOrders={onViewOrders}
+          onViewOrders={onViewOrders ? () => { setIsPaymentModalOpen(false); setPayRequest(null); onViewOrders(); } : undefined}
         />
       )}
     </div>

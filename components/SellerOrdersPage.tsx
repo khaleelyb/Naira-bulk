@@ -1,17 +1,33 @@
 import React, { useState, useMemo } from 'react';
 import { User, Product } from '../types';
-import type { Order } from '../services/dbService';
+import type { Order, BuyRequest } from '../services/dbService';
 import { ORDER_STATUS_STYLES, ORDER_STATUS_LABELS, formatOrderDateTime } from '../utils/orderStatus';
+import {
+  BUY_REQUEST_STATUS_LABELS,
+  BUY_REQUEST_STATUS_STYLES,
+  formatBuyRequestTimeLeft,
+  isBuyRequestExpired,
+  isBuyRequestOpen,
+} from '../utils/buyRequest';
 
 interface SellerOrdersPageProps {
   currentUser: User;
   orders: Order[];
   products: Product[];
+  buyRequests?: BuyRequest[];
   onBack: () => void;
   onUpdateOrderStatus: (orderId: string, status: Order['status']) => void;
+  onRespondBuyRequest?: (requestId: string, accept: boolean) => Promise<{ ok: boolean; error?: string | null }>;
 }
 
 type FilterKey = 'all' | 'success' | 'shipped' | 'delivered' | 'completed' | 'disputed';
+type ViewKey = 'orders' | 'requests';
+
+const RequestStatusBadge: React.FC<{ status: string; label: string }> = ({ status, label }) => (
+  <span className={`inline-flex items-center text-[11px] font-semibold px-2 py-0.5 rounded-full border ${(BUY_REQUEST_STATUS_STYLES as Record<string, string>)[status] || BUY_REQUEST_STATUS_STYLES.pending}`}>
+    {label}
+  </span>
+);
 
 const StatusBadge: React.FC<{ status: string }> = ({ status }) => (
   <span className={`inline-flex items-center text-[11px] font-semibold px-2 py-0.5 rounded-full border ${ORDER_STATUS_STYLES[status] || ORDER_STATUS_STYLES.pending}`}>
@@ -20,16 +36,46 @@ const StatusBadge: React.FC<{ status: string }> = ({ status }) => (
 );
 
 export const SellerOrdersPage: React.FC<SellerOrdersPageProps> = ({
-  currentUser, orders, products, onBack, onUpdateOrderStatus,
+  currentUser, orders, products, buyRequests = [], onBack, onUpdateOrderStatus, onRespondBuyRequest,
 }) => {
   const [filter, setFilter] = useState<FilterKey>('all');
+  const [view, setView] = useState<ViewKey>('orders');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [respondingId, setRespondingId] = useState<string | null>(null);
+  const [respondError, setRespondError] = useState('');
 
   const myOrders = useMemo(() =>
     orders.filter(o => o.sellerId === currentUser.id)
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
     [orders, currentUser.id]
   );
+
+  const myRequests = useMemo(() => {
+    const rank = (status: string) => (status === 'pending' ? 0 : status === 'approved' ? 1 : 2);
+    return buyRequests
+      .filter(r => r.sellerId === currentUser.id)
+      .sort((a, b) => {
+        const openDiff = Number(isBuyRequestOpen(b)) - Number(isBuyRequestOpen(a));
+        if (openDiff !== 0) return openDiff;
+        const rankDiff = rank(a.status) - rank(b.status);
+        if (rankDiff !== 0) return rankDiff;
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      });
+  }, [buyRequests, currentUser.id]);
+
+  const pendingRequestsCount = useMemo(
+    () => myRequests.filter(r => r.status === 'pending' && !isBuyRequestExpired(r)).length,
+    [myRequests]
+  );
+
+  const handleRespond = async (request: BuyRequest, accept: boolean) => {
+    if (!onRespondBuyRequest) return;
+    setRespondingId(request.id);
+    setRespondError('');
+    const result = await onRespondBuyRequest(request.id, accept);
+    if (!result.ok) setRespondError(result.error || 'Could not update this request. Please try again.');
+    setRespondingId(null);
+  };
 
   const filtered = useMemo(() =>
     filter === 'all' ? myOrders : myOrders.filter(o => o.status === filter),
@@ -90,6 +136,168 @@ export const SellerOrdersPage: React.FC<SellerOrdersPageProps> = ({
           ))}
         </div>
 
+        {/* View switch: Orders / Requests */}
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            onClick={() => setView('orders')}
+            className={`h-10 rounded-xl text-[12.5px] font-bold border transition-colors ${
+              view === 'orders'
+                ? 'bg-[#4338CA] border-[#4338CA] text-white'
+                : 'bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-[#4338CA]/40'
+            }`}
+          >
+            Orders ({myOrders.length})
+          </button>
+          <button
+            onClick={() => setView('requests')}
+            className={`h-10 rounded-xl text-[12.5px] font-bold border transition-colors flex items-center justify-center gap-1.5 ${
+              view === 'requests'
+                ? 'bg-[#4338CA] border-[#4338CA] text-white'
+                : 'bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-[#4338CA]/40'
+            }`}
+          >
+            Buy requests
+            {pendingRequestsCount > 0 && (
+              <span className={`inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold ${
+                view === 'requests' ? 'bg-white text-[#4338CA]' : 'bg-[#4338CA] text-white'
+              }`}>
+                {pendingRequestsCount}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {view === 'requests' ? (
+          <div className="space-y-2.5">
+            {respondError && (
+              <p className="text-[12px] text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/10 border border-red-200 dark:border-red-800/50 rounded-lg px-3 py-2">
+                {respondError}
+              </p>
+            )}
+            {myRequests.length === 0 ? (
+              <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 text-center py-14 px-6">
+                <div className="w-14 h-14 mx-auto rounded-full bg-[#EEF2FF] dark:bg-indigo-900/20 flex items-center justify-center mb-3">
+                  <svg className="w-7 h-7 text-[#4338CA]" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M6 12 3.269 3.125A59.769 59.769 0 0 1 21.485 12 59.768 59.768 0 0 1 3.27 20.875L5.999 12Zm0 0h7.5" /></svg>
+                </div>
+                <h3 className="font-bold text-[16px] text-gray-800 dark:text-gray-100">No buy requests yet</h3>
+                <p className="text-[13px] text-gray-500 dark:text-gray-400 mt-1.5 max-w-xs mx-auto">
+                  When a buyer requests one of your items with Safe Deal, it will appear here for you to accept or decline.
+                </p>
+              </div>
+            ) : (
+              myRequests.map(request => {
+                const product = products.find(p => p.id === request.productId) ?? null;
+                const expired = isBuyRequestExpired(request);
+                const open = isBuyRequestOpen(request);
+                const displayStatus = expired && (request.status === 'pending' || request.status === 'approved')
+                  ? 'expired'
+                  : request.status;
+                const badgeLabel = displayStatus === 'approved'
+                  ? `Accepted · awaiting buyer payment (${formatBuyRequestTimeLeft(request)})`
+                  : displayStatus === 'pending'
+                    ? `Awaiting your response · ${formatBuyRequestTimeLeft(request)}`
+                    : (BUY_REQUEST_STATUS_LABELS as Record<string, string>)[displayStatus] ?? displayStatus;
+
+                return (
+                  <div key={request.id} className="bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 p-3.5">
+                    <div className="flex items-start gap-3">
+                      <div className="w-14 h-14 rounded-lg overflow-hidden bg-gray-100 dark:bg-gray-800 flex-shrink-0 flex items-center justify-center">
+                        {product?.images?.[0]
+                          ? <img src={product.images[0]} alt="" className="w-full h-full object-cover" />
+                          : <div className="w-full h-full flex items-center justify-center text-gray-300 text-xl">📦</div>}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="font-bold text-gray-900 dark:text-white text-[13.5px] leading-snug line-clamp-2">
+                            {request.productTitle}
+                          </p>
+                          <p className="font-bold text-[#4338CA] text-[14px] flex-shrink-0">₦ {request.amount.toLocaleString()}</p>
+                        </div>
+                        <p className="text-[11.5px] text-gray-400 mt-0.5 truncate">
+                          {request.buyerName} · {formatOrderDateTime(request.createdAt)}
+                        </p>
+                        <div className="mt-1.5"><RequestStatusBadge status={displayStatus} label={badgeLabel} /></div>
+                      </div>
+                    </div>
+
+                    {displayStatus === 'pending' && open && (
+                      <div className="mt-3 rounded-lg bg-amber-50 dark:bg-amber-900/10 border border-amber-200 dark:border-amber-800/40 px-3 py-2.5">
+                        <p className="text-[12px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                          <b>{request.buyerName}</b> wants to buy this item for <b>₦{request.amount.toLocaleString()}</b>.
+                          Accepting reserves the item for this buyer for 24 hours to pay. Other pending requests are closed.
+                        </p>
+                        <div className="mt-2.5 flex flex-wrap gap-2">
+                          <button
+                            onClick={() => handleRespond(request, true)}
+                            disabled={respondingId === request.id || !onRespondBuyRequest}
+                            className="bg-[#4338CA] hover:bg-[#3730A3] text-white text-[12.5px] font-bold px-4 py-2 rounded-lg transition-colors disabled:opacity-50"
+                          >
+                            {respondingId === request.id ? 'Updating…' : 'Accept request'}
+                          </button>
+                          <button
+                            onClick={() => handleRespond(request, false)}
+                            disabled={respondingId === request.id || !onRespondBuyRequest}
+                            className="text-[12.5px] font-semibold text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800/60 px-4 py-2 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/10 transition-colors disabled:opacity-50"
+                          >
+                            Decline
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {displayStatus === 'approved' && open && (
+                      <div className="mt-3 rounded-lg bg-[#EEF2FF] dark:bg-indigo-900/15 border border-indigo-100 dark:border-indigo-800/40 px-3 py-2.5 text-[12px] text-[#3730A3] dark:text-indigo-300 leading-relaxed">
+                        You accepted this request. The buyer has <b>{formatBuyRequestTimeLeft(request)}</b> to pay through Safe Deal.
+                        The item is reserved for them until then.
+                      </div>
+                    )}
+
+                    {displayStatus === 'paid' && (
+                      <div className="mt-3 rounded-lg bg-emerald-50 dark:bg-emerald-900/10 border border-emerald-200 dark:border-emerald-800/50 px-3 py-2 text-[12px] text-emerald-700 dark:text-emerald-300">
+                        Buyer paid — this is now a Safe Deal order. Manage it in the Orders tab.
+                      </div>
+                    )}
+
+                    {displayStatus === 'declined' && (
+                      <div className="mt-3 rounded-lg bg-red-50 dark:bg-red-900/10 border border-red-200 dark:border-red-800/50 px-3 py-2 text-[12px] text-red-600 dark:text-red-400">
+                        You declined this request.
+                      </div>
+                    )}
+
+                    {displayStatus === 'expired' && (
+                      <div className="mt-3 rounded-lg bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 px-3 py-2 text-[12px] text-gray-500 dark:text-gray-400">
+                        {request.status === 'approved'
+                          ? 'The buyer did not pay within 24 hours. The item is available again.'
+                          : request.status === 'pending'
+                            ? 'This request expired before it was answered.'
+                            : 'Expired.'}
+                      </div>
+                    )}
+
+                    {displayStatus === 'cancelled' && (
+                      <div className="mt-3 rounded-lg bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 px-3 py-2 text-[12px] text-gray-500 dark:text-gray-400">
+                        The buyer cancelled this request.
+                      </div>
+                    )}
+
+                    {displayStatus === 'closed' && (
+                      <div className="mt-3 rounded-lg bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 px-3 py-2 text-[12px] text-gray-500 dark:text-gray-400">
+                        Closed — another request for this item was accepted first.
+                      </div>
+                    )}
+
+                    <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11.5px] text-gray-500 dark:text-gray-400">
+                      <p className="truncate"><span className="text-gray-400">Phone:</span> {request.buyerPhone}</p>
+                      <p className="truncate"><span className="text-gray-400">Email:</span> {request.buyerEmail}</p>
+                      <p className="sm:col-span-2"><span className="text-gray-400">Delivery:</span> {request.buyerAddress}</p>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        ) : (
+        <>
         {/* Filter tabs */}
         <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 overflow-hidden">
           <div className="flex overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
@@ -270,6 +478,8 @@ export const SellerOrdersPage: React.FC<SellerOrdersPageProps> = ({
               );
             })}
           </div>
+        )}
+        </>
         )}
       </div>
     </div>

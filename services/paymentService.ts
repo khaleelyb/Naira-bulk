@@ -3,6 +3,8 @@ import type { MonetizationPurpose } from '../utils/monetization';
 
 export interface InitiatePaymentParams {
   purpose?: 'order';
+  /** Approved Safe Deal buy request that authorizes this payment. */
+  requestId: string;
   productId: string;
   productTitle: string;
   amount: number;
@@ -125,14 +127,21 @@ const extractFunctionError = async (error: any, fallback: string): Promise<strin
 
 export const initiatePayment = async (
   params: InitiatePaymentParams
-): Promise<PaymentInitResult | null> => {
+): Promise<{ data: PaymentInitResult | null; error: string | null }> => {
   try {
     const { data, error } = await supabase.functions.invoke('paystack-charge', {
       body: params,
     });
-    if (error) { console.error('initiatePayment error:', error); return null; }
-    return data as PaymentInitResult;
-  } catch (err) { console.error('initiatePayment unexpected error:', err); return null; }
+    if (error) {
+      const message = await extractFunctionError(error, 'Could not initialize payment. Please try again.');
+      console.error('initiatePayment error:', message);
+      return { data: null, error: message };
+    }
+    return { data: data as PaymentInitResult, error: null };
+  } catch (err) {
+    console.error('initiatePayment unexpected error:', err);
+    return { data: null, error: err instanceof Error ? err.message : 'Could not initialize payment. Please try again.' };
+  }
 };
 
 export const initiateMonetizationPayment = async (

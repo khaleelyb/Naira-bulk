@@ -41,6 +41,40 @@ const sendTelegram = async (chatId: string | number, text: string): Promise<void
   }
 };
 
+// Marks the approved buy request as paid, closes every other open request for
+// the listing, and voids abandoned payment attempts for the same request.
+const finalizeBuyRequest = async (supabase: any, order: any): Promise<void> => {
+  if (!order?.buy_request_id) return;
+  const nowIso = new Date().toISOString();
+  try {
+    const { error: requestError } = await supabase
+      .from('buy_requests')
+      .update({ status: 'paid', order_id: order.id, updated_at: nowIso })
+      .eq('id', order.buy_request_id);
+    if (requestError) throw requestError;
+
+    if (order.product_id) {
+      const { error: closeError } = await supabase
+        .from('buy_requests')
+        .update({ status: 'closed', updated_at: nowIso })
+        .eq('product_id', order.product_id)
+        .neq('id', order.buy_request_id)
+        .in('status', ['pending', 'approved']);
+      if (closeError) throw closeError;
+    }
+
+    const { error: cancelOrdersError } = await supabase
+      .from('orders')
+      .update({ status: 'failed', updated_at: nowIso })
+      .eq('buy_request_id', order.buy_request_id)
+      .neq('id', order.id)
+      .in('status', ['pending', 'processing']);
+    if (cancelOrdersError) throw cancelOrdersError;
+  } catch (error) {
+    console.error('finalizeBuyRequest failed:', error);
+  }
+};
+
 const notifyPaidOrder = async (supabase: any, order: any): Promise<void> => {
   try {
     const ids = [order.buyer_id, order.seller_id].filter(Boolean);
@@ -152,7 +186,7 @@ Deno.serve(async req => {
     const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
     const { data: order, error: lookupError } = await supabase
       .from('orders')
-      .select('id, buyer_id, seller_id, product_title, buyer_name, status, amount, currency')
+      .select('id, buyer_id, seller_id, product_id, product_title, buyer_name, status, amount, currency, buy_request_id')
       .eq('korapay_reference', reference)
       .maybeSingle();
     if (lookupError) throw lookupError;
@@ -180,6 +214,7 @@ Deno.serve(async req => {
       if (error) throw error;
 
       if (updatedRows && updatedRows.length > 0) {
+        await finalizeBuyRequest(supabase, order);
         await notifyPaidOrder(supabase, order);
       }
 

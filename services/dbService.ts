@@ -1,5 +1,6 @@
 import { supabase } from './supabase_client';
 import type { OrderStatus } from '../utils/orderStatus';
+import type { BuyRequestStatus } from '../utils/buyRequest';
 import { isAdminUsername } from '../utils/admin';
 import { notifyTelegram } from './notificationService';
 import { Product, User, MessageThread, Message, Theme } from '../types';
@@ -221,6 +222,139 @@ export const uploadImage = async (file: File, bucket: 'products' | 'profiles', u
     } catch (e) { console.error('uploadImage:', e); return null; }
 };
 
+// ── Buy requests (Safe Deal request-to-buy flow) ─────────────────────────────
+export interface BuyRequest {
+  id: string;
+  productId: string | null;
+  buyerId: string;
+  sellerId: string;
+  productTitle: string;
+  amount: number;
+  currency: string;
+  buyerName: string;
+  buyerEmail: string;
+  buyerPhone: string;
+  buyerAddress: string;
+  status: BuyRequestStatus;
+  expiresAt: string;
+  approvedAt: string | null;
+  paymentExpiresAt: string | null;
+  orderId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateBuyRequestInput {
+  productId: string;
+  buyerName: string;
+  buyerEmail: string;
+  buyerPhone: string;
+  buyerAddress: string;
+}
+
+export const mapBuyRequestRow = (r: any): BuyRequest => ({
+  id: r.id,
+  productId: r.product_id ?? null,
+  buyerId: r.buyer_id,
+  sellerId: r.seller_id,
+  productTitle: r.product_title,
+  amount: Number(r.amount ?? 0),
+  currency: r.currency ?? 'NGN',
+  buyerName: r.buyer_name ?? '',
+  buyerEmail: r.buyer_email ?? '',
+  buyerPhone: r.buyer_phone ?? '',
+  buyerAddress: r.buyer_address ?? '',
+  status: r.status,
+  expiresAt: r.expires_at,
+  approvedAt: r.approved_at ?? null,
+  paymentExpiresAt: r.payment_expires_at ?? null,
+  orderId: r.order_id ?? null,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+const rpcErrorMessage = (error: any, fallback: string): string => {
+  const message = typeof error?.message === 'string' ? error.message.trim() : '';
+  if (!message) return fallback;
+  return message.replace(/^ERROR:\s*/i, '');
+};
+
+export const getBuyRequests = async (): Promise<BuyRequest[]> => {
+  try {
+    const { data, error } = await supabase
+      .from('buy_requests')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (error) throw error;
+    return (data || []).map(mapBuyRequestRow);
+  } catch (e) { console.error('getBuyRequests:', e); return []; }
+};
+
+export const expireBuyRequests = async (): Promise<void> => {
+  try {
+    const { error } = await supabase.rpc('expire_buy_requests');
+    if (error) console.warn('expireBuyRequests:', error.message);
+  } catch (e) { console.warn('expireBuyRequests:', e); }
+};
+
+export const createBuyRequest = async (
+  input: CreateBuyRequestInput
+): Promise<{ request: BuyRequest | null; error: string | null }> => {
+  try {
+    const { data, error } = await supabase.rpc('create_buy_request', {
+      p_product_id: input.productId,
+      p_buyer_name: input.buyerName,
+      p_buyer_email: input.buyerEmail,
+      p_buyer_phone: input.buyerPhone,
+      p_buyer_address: input.buyerAddress,
+    });
+    if (error) return { request: null, error: rpcErrorMessage(error, 'Could not send your request. Please try again.') };
+    if (!data) return { request: null, error: 'Could not send your request. Please try again.' };
+    const request = mapBuyRequestRow(data);
+    notifyTelegram({ type: 'buy_request_created', requestId: request.id });
+    return { request, error: null };
+  } catch (e) {
+    console.error('createBuyRequest:', e);
+    return { request: null, error: 'Could not send your request. Please try again.' };
+  }
+};
+
+export const respondBuyRequest = async (
+  requestId: string,
+  accept: boolean
+): Promise<{ request: BuyRequest | null; error: string | null }> => {
+  try {
+    const { data, error } = await supabase.rpc('respond_buy_request', {
+      p_request_id: requestId,
+      p_accept: accept,
+    });
+    if (error) return { request: null, error: rpcErrorMessage(error, 'Could not update this request. Please try again.') };
+    if (!data) return { request: null, error: 'Could not update this request. Please try again.' };
+    const request = mapBuyRequestRow(data);
+    notifyTelegram({ type: 'buy_request_responded', requestId: request.id });
+    return { request, error: null };
+  } catch (e) {
+    console.error('respondBuyRequest:', e);
+    return { request: null, error: 'Could not update this request. Please try again.' };
+  }
+};
+
+export const cancelBuyRequest = async (
+  requestId: string
+): Promise<{ request: BuyRequest | null; error: string | null }> => {
+  try {
+    const { data, error } = await supabase.rpc('cancel_buy_request', {
+      p_request_id: requestId,
+    });
+    if (error) return { request: null, error: rpcErrorMessage(error, 'Could not cancel this request. Please try again.') };
+    if (!data) return { request: null, error: 'Could not cancel this request. Please try again.' };
+    return { request: mapBuyRequestRow(data), error: null };
+  } catch (e) {
+    console.error('cancelBuyRequest:', e);
+    return { request: null, error: 'Could not cancel this request. Please try again.' };
+  }
+};
+
 // ── Orders ────────────────────────────────────────────────────────────────────
 export interface Order {
   id: string;
@@ -232,6 +366,7 @@ export interface Order {
   currency: string;
   status: OrderStatus;
   korapayReference: string | null;
+  buyRequestId: string | null;
   buyerEmail: string | null;
   buyerName: string | null;
   buyerPhone: string | null;
@@ -250,6 +385,7 @@ const rowToOrder = (o: any): Order => ({
   currency: o.currency ?? 'NGN',
   status: o.status,
   korapayReference: o.korapay_reference ?? null,
+  buyRequestId: o.buy_request_id ?? null,
   buyerEmail: o.buyer_email ?? null,
   buyerName: o.buyer_name ?? null,
   buyerPhone: o.buyer_phone ?? null,

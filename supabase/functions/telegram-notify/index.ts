@@ -286,6 +286,82 @@ Deno.serve(async req => {
       return json({ ok: true, sent: results.filter(Boolean).length });
     }
 
+    if (type === 'buy_request_created' || type === 'buy_request_responded') {
+      const requestId = typeof body.requestId === 'string' ? body.requestId : '';
+      if (!UUID_RE.test(requestId)) return json({ error: 'Invalid request.' }, 400);
+
+      const { data: request, error: requestError } = await admin
+        .from('buy_requests')
+        .select('id, product_title, amount, status, buyer_id, seller_id, buyer_name')
+        .eq('id', requestId)
+        .maybeSingle();
+      if (requestError) throw requestError;
+      if (!request) return json({ error: 'Request not found.' }, 404);
+
+      const title = escapeHtml(request.product_title);
+      const amount = formatNaira(request.amount);
+
+      if (type === 'buy_request_created') {
+        if (request.buyer_id !== user.id) {
+          return json({ error: 'You cannot notify this request.' }, 403);
+        }
+        const { data: seller, error: sellerError } = await admin
+          .from('users')
+          .select('telegram_id')
+          .eq('id', request.seller_id)
+          .maybeSingle();
+        if (sellerError) throw sellerError;
+        if (!seller?.telegram_id) return json({ ok: true, skipped: 'no Telegram account' });
+
+        const buyerName = escapeHtml(request.buyer_name || 'A buyer');
+        const text = [
+          '🛒 <b>New Safe Deal request</b>',
+          '',
+          `<b>${title}</b>`,
+          `Amount: <b>₦${amount}</b>`,
+          `Buyer: ${buyerName}`,
+          '',
+          'Open NairaBulk → Safe Deal orders → Requests to accept or decline within 24 hours.',
+        ].join('\n');
+
+        const sent = await sendTelegram(seller.telegram_id, text);
+        return json({ ok: true, sent });
+      }
+
+      if (request.seller_id !== user.id) {
+        return json({ error: 'You cannot notify this request.' }, 403);
+      }
+      const { data: buyer, error: buyerError } = await admin
+        .from('users')
+        .select('telegram_id')
+        .eq('id', request.buyer_id)
+        .maybeSingle();
+      if (buyerError) throw buyerError;
+      if (!buyer?.telegram_id) return json({ ok: true, skipped: 'no Telegram account' });
+
+      let text: string | null = null;
+      if (request.status === 'approved') {
+        text = [
+          '✅ <b>Request accepted</b>',
+          '',
+          `<b>${title}</b>`,
+          `Amount: <b>₦${amount}</b>`,
+          '',
+          'The seller accepted your request. Pay within 24 hours from Safe Deal to start your protected order.',
+        ].join('\n');
+      } else if (request.status === 'declined') {
+        text = [
+          '❌ <b>Request declined</b>',
+          '',
+          `The seller declined your request for <b>${title}</b> (₦${amount}).`,
+        ].join('\n');
+      }
+      if (!text) return json({ ok: true, skipped: 'no notification for this status' });
+
+      const sent = await sendTelegram(buyer.telegram_id, text);
+      return json({ ok: true, sent });
+    }
+
     return json({ error: 'Unsupported notification type.' }, 400);
   } catch (error) {
     console.error('telegram-notify failed:', error);

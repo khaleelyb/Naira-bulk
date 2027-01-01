@@ -54,6 +54,40 @@ const sendTelegram = async (chatId: string | number, text: string): Promise<void
   }
 };
 
+// Marks the approved buy request as paid, closes every other open request for
+// the listing, and voids abandoned payment attempts for the same request.
+const finalizeBuyRequest = async (admin: any, order: any): Promise<void> => {
+  if (!order?.buy_request_id) return;
+  const nowIso = new Date().toISOString();
+  try {
+    const { error: requestError } = await admin
+      .from('buy_requests')
+      .update({ status: 'paid', order_id: order.id, updated_at: nowIso })
+      .eq('id', order.buy_request_id);
+    if (requestError) throw requestError;
+
+    if (order.product_id) {
+      const { error: closeError } = await admin
+        .from('buy_requests')
+        .update({ status: 'closed', updated_at: nowIso })
+        .eq('product_id', order.product_id)
+        .neq('id', order.buy_request_id)
+        .in('status', ['pending', 'approved']);
+      if (closeError) throw closeError;
+    }
+
+    const { error: cancelOrdersError } = await admin
+      .from('orders')
+      .update({ status: 'failed', updated_at: nowIso })
+      .eq('buy_request_id', order.buy_request_id)
+      .neq('id', order.id)
+      .in('status', ['pending', 'processing']);
+    if (cancelOrdersError) throw cancelOrdersError;
+  } catch (error) {
+    console.error('finalizeBuyRequest failed:', error);
+  }
+};
+
 const notifyPaidOrder = async (admin: any, order: any): Promise<void> => {
   try {
     const ids = [order.buyer_id, order.seller_id].filter(Boolean);
@@ -166,7 +200,7 @@ Deno.serve(async req => {
 
     const { data: order, error: orderError } = await admin
       .from('orders')
-      .select('id, buyer_id, seller_id, product_title, amount, currency, status, korapay_reference, buyer_name')
+      .select('id, buyer_id, seller_id, product_id, product_title, amount, currency, status, korapay_reference, buy_request_id, buyer_name')
       .eq('korapay_reference', reference)
       .maybeSingle();
     if (orderError) throw orderError;
@@ -270,6 +304,7 @@ Deno.serve(async req => {
       if (updateError) throw updateError;
 
       if (updatedRows && updatedRows.length > 0) {
+        await finalizeBuyRequest(admin, order);
         await notifyPaidOrder(admin, order);
       }
 

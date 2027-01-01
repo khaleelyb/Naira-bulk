@@ -2,7 +2,9 @@ import { supabase } from './supabase_client';
 
 type NotificationPayload =
   | { type: 'message'; threadId: string; messageId: string }
-  | { type: 'order_status'; orderId: string };
+  | { type: 'order_status'; orderId: string }
+  | { type: 'buy_request_created'; requestId: string }
+  | { type: 'buy_request_responded'; requestId: string };
 
 /**
  * Fire-and-forget Telegram DM notification. The edge function verifies the

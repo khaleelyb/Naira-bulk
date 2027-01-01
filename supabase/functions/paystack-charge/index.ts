@@ -33,6 +33,20 @@ const BOOST_PRICES_NGN: Record<number, number> = {
   30: 8000,
 };
 
+// Never leak provider configuration details (e.g. "Invalid key") to buyers.
+const paystackFailureMessage = (data: any, fallback: string): string => {
+  const message = typeof data?.message === 'string' ? data.message : '';
+  const code = typeof data?.code === 'string' ? data.code : '';
+  if (
+    code === 'invalid_Key' ||
+    /invalid key/i.test(message) ||
+    /authorization/i.test(message)
+  ) {
+    return 'Payments are temporarily unavailable. Please try again shortly.';
+  }
+  return message || fallback;
+};
+
 const resolveAppUrl = (req: Request): string => {
   const configuredAppUrl = (Deno.env.get('APP_URL') ?? '').trim().replace(/\/+$/, '');
   const origin = (req.headers.get('Origin') ?? '').trim().replace(/\/+$/, '');
@@ -156,7 +170,7 @@ Deno.serve(async req => {
           .update({ status: 'failed', updated_at: new Date().toISOString() })
           .eq('id', purchase.id);
         console.error('Paystack initialize failed:', paystackData);
-        return json({ error: paystackData?.message ?? 'Could not initialize payment.' }, 502);
+        return json({ error: paystackFailureMessage(paystackData, 'Could not initialize payment.') }, 502);
       }
 
       const authorizationUrl = paystackData.data?.authorization_url as string | undefined;
@@ -185,17 +199,54 @@ Deno.serve(async req => {
 
     if (purpose !== 'order') return json({ error: 'Unsupported payment purpose.' }, 400);
 
-    const productId = cleanText(body.productId, 64);
-    const buyerName = cleanText(body.buyerName, 120);
-    const buyerEmail = cleanText(body.buyerEmail, 254).toLowerCase();
-    const buyerPhone = cleanText(body.buyerPhone, 40);
-    const buyerAddress = cleanText(body.buyerAddress, 500);
+    // Safe Deal orders can only be paid after the seller accepts a buy request.
+    // The request is the source of truth for price and delivery details.
+    const requestId = cleanText(body.requestId, 64);
+    if (!UUID_RE.test(requestId)) {
+      return json({ error: 'A seller must accept your Safe Deal request before you can pay.' }, 400);
+    }
 
-    if (!UUID_RE.test(productId)) return json({ error: 'Invalid listing.' }, 400);
-    if (!buyerName) return json({ error: 'Please enter your full name.' }, 400);
-    if (!EMAIL_RE.test(buyerEmail)) return json({ error: 'Please enter a valid email address.' }, 400);
-    if (buyerPhone.replace(/\D/g, '').length < 7) return json({ error: 'Please enter a valid phone number.' }, 400);
-    if (buyerAddress.length < 4) return json({ error: 'Please enter your delivery address.' }, 400);
+    const { data: buyRequest, error: requestError } = await admin
+      .from('buy_requests')
+      .select('*')
+      .eq('id', requestId)
+      .maybeSingle();
+    if (requestError) throw requestError;
+    if (!buyRequest) return json({ error: 'Buy request not found.' }, 404);
+    if (buyRequest.buyer_id !== user.id) {
+      return json({ error: 'You can only pay for your own request.' }, 403);
+    }
+    if (buyRequest.status === 'pending') {
+      return json({ error: 'The seller has not accepted this request yet.' }, 409);
+    }
+    if (buyRequest.status === 'declined') {
+      return json({ error: 'This request was declined by the seller.' }, 409);
+    }
+    if (buyRequest.status === 'expired') {
+      return json({ error: 'This request has expired. Please send a new request.' }, 409);
+    }
+    if (buyRequest.status === 'cancelled' || buyRequest.status === 'closed') {
+      return json({ error: 'This request is no longer active. Please send a new request.' }, 409);
+    }
+    if (buyRequest.status === 'paid') {
+      return json({ error: 'This request has already been paid.' }, 409);
+    }
+    if (buyRequest.status !== 'approved') {
+      return json({ error: 'This request is not approved for payment.' }, 409);
+    }
+
+    const paymentDeadline = buyRequest.payment_expires_at ? new Date(buyRequest.payment_expires_at).getTime() : NaN;
+    if (!Number.isFinite(paymentDeadline) || paymentDeadline <= Date.now()) {
+      await admin
+        .from('buy_requests')
+        .update({ status: 'expired', updated_at: new Date().toISOString() })
+        .eq('id', buyRequest.id)
+        .eq('status', 'approved');
+      return json({ error: 'This request expired before payment. Please send a new request.' }, 409);
+    }
+
+    const productId = typeof buyRequest.product_id === 'string' ? buyRequest.product_id : '';
+    if (!UUID_RE.test(productId)) return json({ error: 'Listing not found.' }, 404);
 
     const { data: product, error: productError } = await admin
       .from('products')
@@ -203,15 +254,40 @@ Deno.serve(async req => {
       .eq('id', productId)
       .maybeSingle();
     if (productError) throw productError;
-    if (!product) return json({ error: 'Listing not found.' }, 404);
-    if (product.seller_id === user.id) return json({ error: "You can't buy your own listing." }, 400);
+    if (!product || product.seller_id !== buyRequest.seller_id) {
+      return json({ error: 'Listing not found.' }, 404);
+    }
+    if (buyRequest.seller_id === user.id) {
+      return json({ error: "You can't buy your own listing." }, 400);
+    }
 
-    const amount = Number(product.price);
+    // Block if another buyer already has an active Safe Deal order for this item.
+    // Pending attempts for this same request are ignored so the buyer can retry.
+    const { data: activeOrders, error: activeOrdersError } = await admin
+      .from('orders')
+      .select('id, buy_request_id')
+      .eq('product_id', product.id)
+      .in('status', ['pending', 'processing', 'success', 'shipped', 'delivered', 'disputed']);
+    if (activeOrdersError) throw activeOrdersError;
+    if ((activeOrders ?? []).some((o: any) => o.buy_request_id !== buyRequest.id)) {
+      return json({ error: 'This item is already in a Safe Deal order.' }, 409);
+    }
+
+    const buyerName = cleanText(buyRequest.buyer_name, 120);
+    const buyerEmail = cleanText(buyRequest.buyer_email, 254).toLowerCase();
+    const buyerPhone = cleanText(buyRequest.buyer_phone, 40);
+    const buyerAddress = cleanText(buyRequest.buyer_address, 500);
+    if (!buyerName || !EMAIL_RE.test(buyerEmail) || buyerPhone.replace(/\D/g, '').length < 7 || buyerAddress.length < 4) {
+      return json({ error: 'Your request is missing delivery details. Please send a new request.' }, 400);
+    }
+
+    const amount = Number(buyRequest.amount);
     if (!Number.isFinite(amount) || amount <= 0) {
       return json({ error: 'This listing cannot be paid for online.' }, 400);
     }
     const amountKobo = Math.round(amount * 100);
-    const currency = 'NGN';
+    const currency = typeof buyRequest.currency === 'string' && buyRequest.currency ? buyRequest.currency : 'NGN';
+    const productTitle = cleanText(buyRequest.product_title, 200) || product.title;
     const reference = 'NB_' + crypto.randomUUID().replace(/-/g, '');
     const appUrl = resolveAppUrl(req);
     const callbackUrl = appUrl
@@ -224,11 +300,12 @@ Deno.serve(async req => {
         buyer_id: user.id,
         seller_id: product.seller_id,
         product_id: product.id,
-        product_title: product.title,
+        product_title: productTitle,
         amount,
         currency,
         status: 'pending',
         korapay_reference: reference,
+        buy_request_id: buyRequest.id,
         buyer_email: buyerEmail,
         buyer_name: buyerName,
         buyer_phone: buyerPhone,
@@ -245,11 +322,12 @@ Deno.serve(async req => {
       reference,
       metadata: {
         order_id: order.id,
+        buy_request_id: buyRequest.id,
         product_id: product.id,
         buyer_id: user.id,
         seller_id: product.seller_id,
         custom_fields: [
-          { display_name: 'Product', variable_name: 'product', value: product.title },
+          { display_name: 'Product', variable_name: 'product', value: productTitle },
           { display_name: 'Phone', variable_name: 'phone', value: buyerPhone },
           { display_name: 'Address', variable_name: 'address', value: buyerAddress },
         ],
@@ -273,7 +351,7 @@ Deno.serve(async req => {
         .update({ status: 'failed', updated_at: new Date().toISOString() })
         .eq('id', order.id);
       console.error('Paystack initialize failed:', paystackData);
-      return json({ error: paystackData?.message ?? 'Could not initialize payment.' }, 502);
+      return json({ error: paystackFailureMessage(paystackData, 'Could not initialize payment.') }, 502);
     }
 
     const authorizationUrl = paystackData.data?.authorization_url as string | undefined;
@@ -292,7 +370,7 @@ Deno.serve(async req => {
       amount,
       currency,
       customer: { name: buyerName, email: buyerEmail },
-      productTitle: product.title,
+      productTitle,
       authorizationUrl,
       authorization_url: authorizationUrl,
     });
