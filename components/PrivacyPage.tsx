@@ -41,19 +41,19 @@ export const PrivacyPage: React.FC<PrivacyPageProps> = ({ onClose }) => {
         {[
           {
             title: '1. Who we are',
-            content: 'KanoStores ("we", "our", "us") is a marketplace platform for buying and selling goods and services in Kano, Nigeria. Contact: kanostoreng@gmail.com',
+            content: 'NairaBulk ("we", "our", "us") is a marketplace platform for buying and selling goods and services across Nigeria. Contact: kanostoreng@gmail.com',
           },
           {
             title: '2. Information we collect',
-            content: 'Account info: name, username, profile photo, phone number, bio\nTransaction info: email, delivery address, phone number (entered during checkout)\nListings you post: title, description, price, category, product photos\nMessages exchanged between buyers and sellers\nPayment references processed via KoraPay (we do not store card numbers)\nDevice and usage data collected automatically (browser type, pages visited)',
+            content: 'Account info: name, username, profile photo, phone number, bio\nTransaction info: email, delivery address, phone number (entered during checkout)\nListings you post: title, description, price, category, product photos\nMessages exchanged between buyers and sellers\nPayment references processed via Paystack (we do not store card numbers)\nDevice and usage data collected automatically (browser type, pages visited)',
           },
           {
             title: '3. How we use your information',
-            content: 'To display your listings and profile to other users\nTo process payments and fulfill orders\nTo enable messaging between buyers and sellers\nTo send order status updates to sellers via WhatsApp\nTo improve platform features and prevent abuse',
+            content: 'To display your listings and profile to other users\nTo process payments and fulfill orders\nTo enable messaging between buyers and sellers\nTo send order and payout updates to sellers via Telegram (when they have connected Telegram)\nTo improve platform features and prevent abuse',
           },
           {
             title: '4. Data sharing',
-            content: 'KoraPay: payment processing (buyer email, name, phone, amount)\nSupabase: database and file storage provider (data stored in their infrastructure)\nWe do not sell your personal data to third parties\nWe do not display ads or share data with advertisers',
+            content: 'Paystack: payment processing (buyer email, name, phone, amount)\nSupabase: database and file storage provider (data stored in their infrastructure)\nTelegram: optional Mini App sign-in and order notifications\nWe do not sell your personal data to third parties\nWe do not display third-party ads or share data with advertisers',
           },
           {
             title: '5. Your rights',
@@ -65,7 +65,7 @@ export const PrivacyPage: React.FC<PrivacyPageProps> = ({ onClose }) => {
           },
           {
             title: '7. Children',
-            content: 'KanoStores is not directed at children under 13. We do not knowingly collect data from children.',
+            content: 'NairaBulk is not directed at children under 13. We do not knowingly collect data from children.',
           },
           {
             title: '8. Changes',
@@ -83,7 +83,7 @@ export const PrivacyPage: React.FC<PrivacyPageProps> = ({ onClose }) => {
         ))}
 
         <p className="text-center text-xs text-gray-400 dark:text-gray-500 pb-4">
-          Kano Stores · © {new Date().getFullYear()} · All rights reserved
+          NairaBulk · © {new Date().getFullYear()} · All rights reserved
         </p>
       </div>
     </div>

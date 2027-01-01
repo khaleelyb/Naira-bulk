@@ -41,11 +41,11 @@ export const TermsPage: React.FC<TermsPageProps> = ({ onClose }) => {
         {[
           {
             title: '1. Acceptance',
-            content: 'By creating an account or using KanoStores, you agree to these terms. If you do not agree, do not use the platform.',
+            content: 'By creating an account or using NairaBulk, you agree to these terms. If you do not agree, do not use the platform.',
           },
           {
             title: '2. Eligibility',
-            content: 'You must be at least 13 years old to use KanoStores. By registering, you confirm you meet this requirement.',
+            content: 'You must be at least 13 years old to use NairaBulk. By registering, you confirm you meet this requirement.',
           },
           {
             title: '3. Accounts',
@@ -57,7 +57,7 @@ export const TermsPage: React.FC<TermsPageProps> = ({ onClose }) => {
           },
           {
             title: '5. Payments',
-            content: 'Payments are processed by KoraPay, a third-party provider\nKanoStores is a facilitator. Disputes about product quality or delivery are between buyer and seller\nRefund requests must be directed to the seller. KanoStores will assist in good faith but is not liable for seller non-performance',
+            content: 'Payments are processed by Paystack, a third-party provider\nNairaBulk is a facilitator. Disputes about product quality or delivery are between buyer and seller\nRefund requests must be directed to the seller. NairaBulk will assist in good faith but is not liable for seller non-performance',
           },
           {
             title: '6. Prohibited conduct',
@@ -65,11 +65,11 @@ export const TermsPage: React.FC<TermsPageProps> = ({ onClose }) => {
           },
           {
             title: '7. Content ownership',
-            content: 'You retain ownership of content you post. By posting, you grant KanoStores a license to display it on the platform. You may delete your listings at any time.',
+            content: 'You retain ownership of content you post. By posting, you grant NairaBulk a license to display it on the platform. You may delete your listings at any time.',
           },
           {
             title: '8. Limitation of liability',
-            content: 'KanoStores is provided "as is." We are not liable for losses arising from transactions between users, third-party service outages, or platform downtime.',
+            content: 'NairaBulk is provided "as is." We are not liable for losses arising from transactions between users, third-party service outages, or platform downtime.',
           },
           {
             title: '9. Termination',
@@ -91,7 +91,7 @@ export const TermsPage: React.FC<TermsPageProps> = ({ onClose }) => {
         ))}
 
         <p className="text-center text-xs text-gray-400 dark:text-gray-500 pb-4">
-          Kano Stores · © {new Date().getFullYear()} · All rights reserved
+          NairaBulk · © {new Date().getFullYear()} · All rights reserved
         </p>
       </div>
     </div>

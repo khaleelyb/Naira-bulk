@@ -21,15 +21,11 @@ const FAQ = [
   },
   {
     q: 'How does payment work?',
-    a: 'Payments are processed securely through our Payment Gateway. After paying, the seller will be notified and will arrange delivery to your provided address anywhere in Nigeria.',
+    a: 'Payments are processed securely through Paystack. After paying, the seller will be notified and will arrange delivery to your provided address anywhere in Nigeria.',
   },
   {
     q: 'Do you deliver nationwide?',
     a: 'Yes! NairaBulk supports nationwide delivery across all states in Nigeria. Delivery terms and timelines are agreed between you and the seller.',
-  },
-  {
-    q: 'Best camera settings for product upload',
-    a: 'Square (1:1) is the standard, ensuring consistency across product grids. Use the same aspect ratio and background for all products in a collection.',
   },
   {
     q: 'How do I add my phone number and shop bio?',

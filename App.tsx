@@ -67,7 +67,7 @@ const App: React.FC = () => {
   const [selectedShop, setSelectedShop] = useState<User | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [location, setLocation] = useState<string>(() => {
-    try { return localStorage.getItem('kano-location') || ALL_NIGERIA; } catch { return ALL_NIGERIA; }
+    try { return localStorage.getItem('nairabulk-location') || ALL_NIGERIA; } catch { return ALL_NIGERIA; }
   });
   const [activePage, setActivePage] = useState<Page>('home');
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
@@ -76,7 +76,7 @@ const App: React.FC = () => {
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   // threadId -> last message timestamp the user has seen (persisted locally)
   const [readThreads, setReadThreads] = useState<Record<string, number>>(() => {
-    try { return JSON.parse(localStorage.getItem('kano-read-threads') || '{}'); } catch { return {}; }
+    try { return JSON.parse(localStorage.getItem('nairabulk-read-threads') || '{}'); } catch { return {}; }
   });
   const scrollPosition = useRef(0);
   const shouldRestoreScroll = useRef(false);
@@ -97,32 +97,6 @@ const App: React.FC = () => {
   // Remember ?ref=CODE and UTM parameters from shared/marketing links until signup.
   useEffect(() => {
     captureAttributionFromUrl();
-  }, []);
-
-  // libtl Ads SDK initialization
-  useEffect(() => {
-    const initAds = async () => {
-      // Rewarded interstitial - show ad and reward user after
-      show_12613485().then(() => {
-        // User rewarded after watching the ad
-        // TODO: Add your reward logic here (e.g., grant credits, extend premium, etc.)
-        // alert('You have seen an ad!');
-      });
-
-      // In-App Interstitial with configured settings
-      show_12613485({
-        type: 'inApp',
-        inAppSettings: {
-          frequency: 2,
-          capping: 0.1,
-          interval: 30,
-          timeout: 5,
-          everyPage: false
-        }
-      });
-    };
-
-    initAds();
   }, []);
 
   // Telegram Mini App: initialize once and silently authenticate with signed initData.
@@ -442,11 +416,11 @@ if (importParam) {
   }, [theme]);
 
   useEffect(() => {
-    try { localStorage.setItem('kano-location', location); } catch { /* ignore */ }
+    try { localStorage.setItem('nairabulk-location', location); } catch { /* ignore */ }
   }, [location]);
 
   useEffect(() => {
-    try { localStorage.setItem('kano-read-threads', JSON.stringify(readThreads)); } catch { /* ignore */ }
+    try { localStorage.setItem('nairabulk-read-threads', JSON.stringify(readThreads)); } catch { /* ignore */ }
   }, [readThreads]);
 
   // Mark the open conversation as read up to its latest message

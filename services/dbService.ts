@@ -6,10 +6,10 @@ import { Product, User, MessageThread, Message, Theme } from '../types';
 
 // ── Theme ─────────────────────────────────────────────────────────────────────
 export const getTheme = (): Theme => {
-    try { return (localStorage.getItem('kano-theme') as Theme) || 'system'; } catch { return 'system'; }
+    try { return (localStorage.getItem('nairabulk-theme') as Theme) || 'system'; } catch { return 'system'; }
 };
 export const saveTheme = (theme: Theme): void => {
-    try { localStorage.setItem('kano-theme', theme); } catch (e) { console.error(e); }
+    try { localStorage.setItem('nairabulk-theme', theme); } catch (e) { console.error(e); }
 };
 
 // ── Helper: map DB row → User ─────────────────────────────────────────────────

@@ -1,56 +1,60 @@
-Here's the full README.md content you can copy:
+# NairaBulk
 
----
-
-```
-# KanoStores
-
-A marketplace app for buying and selling items in Kano, Nigeria. Built with React, TypeScript, Vite, and Supabase.
+A bulk marketplace for buying and selling items across Nigeria. Built with React, TypeScript, Vite, TailwindCSS, and Supabase.
 
 ## Features
 
-- **Browse Products** - Filter by category, search, and view product details
-- **Sell Items** - Post new ads with up to 3 images
+- **Browse Products** - Browse by category, search, filter by location, and view product details
+- **Storefronts** - Every seller has a store page with all of their listings and category filters
+- **Sell Items** - Post ads with up to 5 images; admins can bulk-import products from CSV/TSV
+- **Safe Deal orders** - Buyer-protected order flow with delivery tracking and 24-hour confirmation
 - **Messaging** - Real-time chat between buyers and sellers
-- **Call Sellers** - Click-to-call button (requires phone number in profile)
-- **Save Favorites** - Save products to view later
-- **User Profiles** - Edit your profile, profile picture, and phone number
+- **Telegram Mini App** - Sign in through Telegram and share stores as Mini App links
+- **Monetization** - Paid verification badge and featured (boosted) listings via Paystack
+- **Referrals** - Personal invite links; both people get a free 3-day boost when a referral signs up
+- **Sharing & PWA** - Share buttons with link previews and an optional in-app install prompt
+- **User Profiles** - Edit profile, profile picture, phone, and Telegram username
 - **Dark Mode** - System theme support
-- **Admin Dashboard** - Manage users and products (admin only)
+- **Admin Dashboard** - Manage users, products, orders, and payouts (admin only)
 
 ## Getting Started
 
 ### Prerequisites
 
 - Node.js 18+
-- npm or yarn
-- Supabase account (for database and realtime)
+- pnpm (or npm)
+- Supabase account (database, auth, realtime, edge functions)
 
 ### Installation
 
 ```bash
-git clone https://github.com/khaleelyb/kanostores.git
-cd kanostores
-npm install
-cp env.local .env
+git clone https://github.com/khaleelyb/Naira-bulk.git
+cd Naira-bulk
+pnpm install
 ```
 
 ### Environment Variables
 
-Create a `.env` file:
+The repo reads configuration from `env.local` (no leading dot):
+
 ```
 VITE_SUPABASE_URL=your_supabase_url
 VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
+VITE_PAYSTACK_PUBLIC_KEY=your_paystack_public_key
+VITE_WEB_APP_URL=https://your-production-domain
+VITE_TELEGRAM_MINI_APP_URL=https://t.me/YourBot/app
 ```
 
 ### Run Development Server
-```
-npm run dev
+
+```bash
+pnpm dev
 ```
 
 ### Build for Production
-```
-npm run build
+
+```bash
+pnpm build
 ```
 
 ## Supabase Setup
@@ -67,6 +71,8 @@ For a **new Supabase project**, run the SQL files in `supabase/migrations/` in o
 Paid verification and boosts use Paystack through the `paystack-charge`, `paystack-verify`, and `paystack-webhook` Edge Functions. Launch prices live in `utils/monetization.ts` and `supabase/functions/paystack-charge/index.ts` (the Edge Function is authoritative). Keep both in sync when changing prices, then redeploy `paystack-charge`.
 
 The app uses Supabase Auth email/password accounts. Enable email/password under **Authentication → Providers**; if email confirmations are enabled, users must confirm before logging in. Passwords are handled by Supabase Auth and are never stored in `public.users`.
+
+The Telegram Mini App signs in through the `telegram-auth` Edge Function (set `TELEGRAM_BOT_TOKEN` as a function secret). Order status updates and seller payout notices are sent by the `telegram-notify` Edge Function.
 
 To grant administrator access, first find the profile ID in `public.users`, then run this from the SQL Editor:
 
@@ -97,12 +103,21 @@ The migration is for a fresh database. Existing users and plaintext passwords fr
   The "Install App" option only appears inside Profile → Settings when the
   browser fires `beforeinstallprompt`; it never auto-prompts.
 
+## Feed & Featured rules
+
+- Home and category feeds interleave listings by seller (`utils/feed.ts`) so a
+  single seller uploading many items cannot flood the feed. Boosted sellers lead
+  each round without crowding others out.
+- Featured ads show at most 2 listings per boosted seller and 10 total, with a
+  "Show all" button for the full list.
+
 ## Tech Stack
 
 - **Frontend**: React, TypeScript, Vite, TailwindCSS
-- **Backend**: Supabase (PostgreSQL, Auth, Realtime, Storage)
+- **Backend**: Supabase (PostgreSQL, Auth, Realtime, Storage, Edge Functions)
+- **Payments**: Paystack
+- **Notifications**: Telegram Bot API
 
 ## License
 
 MIT
-```

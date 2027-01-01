@@ -271,7 +271,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   const MAX_IMAGES = 5;
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState(() => {
-    const saved = localStorage.getItem('kano-last-category');
+    const saved = localStorage.getItem('nairabulk-last-category');
     return saved && CATEGORIES.includes(saved) ? saved : CATEGORIES[0];
   });
   const [price, setPrice] = useState('');
@@ -349,7 +349,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   }, [isOpen, productToEdit, initialData]);
 
   const resetForm = () => {
-    const savedCategory = localStorage.getItem('kano-last-category');
+    const savedCategory = localStorage.getItem('nairabulk-last-category');
     const cat = savedCategory && CATEGORIES.includes(savedCategory) ? savedCategory : CATEGORIES[0];
     setTitle('');
     setCategory(cat);
@@ -420,7 +420,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
     if (!description.trim()) { setError('Please add a description.'); return; }
     if (!location) { setError('Please select a location.'); return; }
     setError('');
-    localStorage.setItem('kano-last-category', category);
+    localStorage.setItem('nairabulk-last-category', category);
     if (isEditMode) {
       onUpdateProduct({ ...productToEdit, title: title.trim(), category, price: Number(price), description, images, location });
     } else {
