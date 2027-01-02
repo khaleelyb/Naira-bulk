@@ -504,6 +504,12 @@ useEffect(() => {
   };
 }, []);
 
+// Start every page at the top — e.g. "My Store Orders" shouldn't inherit the
+// scroll position of the long profile page it was opened from.
+useEffect(() => {
+  window.scrollTo(0, 0);
+}, [activePage]);
+
 useEffect(() => {
   if (selectedProduct) {
     shouldRestoreScroll.current = true;

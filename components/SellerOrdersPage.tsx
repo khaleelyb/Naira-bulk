@@ -127,6 +127,41 @@ export const SellerOrdersPage: React.FC<SellerOrdersPageProps> = ({
 
       <div className="max-w-3xl mx-auto px-3 sm:px-6 pt-3 space-y-3">
 
+        {/* View switch: Orders / Buy requests — placed first so buy requests are unmissable */}
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            onClick={() => setView('orders')}
+            className={`h-12 rounded-xl text-[13px] font-bold border transition-colors flex items-center justify-center gap-2 ${
+              view === 'orders'
+                ? 'bg-[#4338CA] border-[#4338CA] text-white shadow-md shadow-indigo-200 dark:shadow-none'
+                : 'bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-[#4338CA]/40'
+            }`}
+          >
+            <svg className="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5V6a3.75 3.75 0 1 0-7.5 0v4.5m11.356-1.993 1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 0 1-1.12-1.243l1.264-12A1.125 1.125 0 0 1 5.513 7.5h12.974c.576 0 1.059.435 1.119 1.007ZM8.625 10.5a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm7.5 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z" />
+            </svg>
+            Orders ({myOrders.length})
+          </button>
+          <button
+            onClick={() => setView('requests')}
+            className={`h-12 rounded-xl text-[13px] font-bold border transition-colors flex items-center justify-center gap-2 ${
+              view === 'requests'
+                ? 'bg-[#4338CA] border-[#4338CA] text-white shadow-md shadow-indigo-200 dark:shadow-none'
+                : 'bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-[#4338CA]/40'
+            }`}
+          >
+            <svg className="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 12 3.269 3.125A59.769 59.769 0 0 1 21.485 12 59.768 59.768 0 0 1 3.27 20.875L5.999 12Zm0 0h7.5" />
+            </svg>
+            Buy requests
+            {pendingRequestsCount > 0 && (
+              <span className="inline-flex items-center justify-center min-w-[20px] h-[20px] px-1.5 rounded-full text-[11px] font-bold bg-amber-400 text-amber-950">
+                {pendingRequestsCount}
+              </span>
+            )}
+          </button>
+        </div>
+
         {/* Stats */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           {[
@@ -140,37 +175,6 @@ export const SellerOrdersPage: React.FC<SellerOrdersPageProps> = ({
               <p className="text-[11px] text-gray-400 mt-0.5">{s.label}</p>
             </div>
           ))}
-        </div>
-
-        {/* View switch: Orders / Requests */}
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            onClick={() => setView('orders')}
-            className={`h-10 rounded-xl text-[12.5px] font-bold border transition-colors ${
-              view === 'orders'
-                ? 'bg-[#4338CA] border-[#4338CA] text-white'
-                : 'bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-[#4338CA]/40'
-            }`}
-          >
-            Orders ({myOrders.length})
-          </button>
-          <button
-            onClick={() => setView('requests')}
-            className={`h-10 rounded-xl text-[12.5px] font-bold border transition-colors flex items-center justify-center gap-1.5 ${
-              view === 'requests'
-                ? 'bg-[#4338CA] border-[#4338CA] text-white'
-                : 'bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-[#4338CA]/40'
-            }`}
-          >
-            Buy requests
-            {pendingRequestsCount > 0 && (
-              <span className={`inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold ${
-                view === 'requests' ? 'bg-white text-[#4338CA]' : 'bg-[#4338CA] text-white'
-              }`}>
-                {pendingRequestsCount}
-              </span>
-            )}
-          </button>
         </div>
 
         {view === 'requests' ? (
