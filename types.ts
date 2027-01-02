@@ -7,9 +7,25 @@ export interface Product {
   location: string;
   /** Whether the seller delivers to buyers anywhere in Nigeria. */
   nationwideDelivery?: boolean;
+  /** Whether an admin highlighted this listing in the home "Featured ads" section. */
+  isFeatured?: boolean;
   date: string;
   description: string;
   sellerId: string;
+}
+
+export type AnnouncementKind = 'info' | 'promo' | 'update';
+
+export interface Announcement {
+  id: string;
+  title: string;
+  body: string;
+  kind: AnnouncementKind;
+  sendTelegram: boolean;
+  active: boolean;
+  expiresAt: string | null;
+  createdBy: string | null;
+  createdAt: string;
 }
 
 export interface User {

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Product, User } from '../types';
+import { Product, User, Announcement } from '../types';
 import { CATEGORIES, CATEGORY_ICONS } from '../constants';
 import { ProductGrid } from './ProductGrid';
 import { ProductCard } from './ProductCard';
@@ -12,9 +12,16 @@ const isActiveBoosted = (u: User) =>
 const FEATURED_MAX_ITEMS = 10;
 const FEATURED_MAX_PER_SELLER = 2;
 
+const ANNOUNCEMENT_STYLES: Record<string, { bg: string; emoji: string }> = {
+  info: { bg: 'bg-[#EEF2FF] border-indigo-200 text-indigo-900 dark:bg-indigo-900/20 dark:border-indigo-800/50 dark:text-indigo-200', emoji: '📣' },
+  promo: { bg: 'bg-amber-50 border-amber-200 text-amber-900 dark:bg-amber-900/15 dark:border-amber-800/50 dark:text-amber-200', emoji: '🔥' },
+  update: { bg: 'bg-teal-50 border-teal-200 text-teal-900 dark:bg-teal-900/15 dark:border-teal-800/50 dark:text-teal-200', emoji: '🛠️' },
+};
+
 interface HomePageProps {
   products: Product[];
   users: User[];
+  announcements?: Announcement[];
   currentUser: User | null;
   savedProductIds: Set<string>;
   onToggleSave: (productId: string) => void;
@@ -77,7 +84,7 @@ const QUICK_ACTIONS = [
 ] as const;
 
 export const HomePage: React.FC<HomePageProps> = ({
-  products, users, currentUser, savedProductIds, onToggleSave, onSelectProduct,
+  products, users, announcements = [], currentUser, savedProductIds, onToggleSave, onSelectProduct,
   onSelectCategory, onSelectShop, onMessageSeller, onPostAdClick, onOpenOrders,
   onOpenProfile, onLoginClick, locationLabel,
 }) => {
@@ -95,9 +102,13 @@ export const HomePage: React.FC<HomePageProps> = ({
     [products, boostedSellerIds],
   );
 
-  // Featured ads = actual product listings from boosted sellers (never shop cards)
+  // Featured ads = admin-picked listings + products from boosted sellers. Admin
+  // picks come first so promoted listings are always visible.
   const featuredProducts = useMemo(() => {
-    return products.filter(p => boostedSellerIds.has(p.sellerId));
+    const adminPicked = products.filter(p => p.isFeatured);
+    const adminPickedIds = new Set(adminPicked.map(p => p.id));
+    const boosted = products.filter(p => boostedSellerIds.has(p.sellerId) && !adminPickedIds.has(p.id));
+    return [...adminPicked, ...boosted];
   }, [products, boostedSellerIds]);
 
   // Preview takes at most two listings per boosted seller, taking turns, and
@@ -122,6 +133,31 @@ export const HomePage: React.FC<HomePageProps> = ({
   const [showAllFeatured, setShowAllFeatured] = useState(false);
   const visibleFeatured = showAllFeatured ? featuredProducts : featuredPreview;
 
+  // Announcement banner: newest active, non-expired announcement the visitor has not dismissed.
+  const [dismissedAnnouncements, setDismissedAnnouncements] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem('nairabulk-dismissed-announcements');
+      const ids = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(ids) ? ids : []);
+    } catch { return new Set(); }
+  });
+
+  const activeAnnouncement = useMemo(() => {
+    const now = Date.now();
+    return announcements.find(a =>
+      a.active && (!a.expiresAt || new Date(a.expiresAt).getTime() > now)
+    ) ?? null;
+  }, [announcements]);
+
+  const dismissAnnouncement = (id: string) => {
+    setDismissedAnnouncements(prev => {
+      const next = new Set(prev);
+      next.add(id);
+      try { localStorage.setItem('nairabulk-dismissed-announcements', JSON.stringify([...next])); } catch { /* ignore */ }
+      return next;
+    });
+  };
+
   const handleQuickAction = (key: typeof QUICK_ACTIONS[number]['key']) => {
     if (key === 'sell') {
       onPostAdClick();
@@ -137,6 +173,28 @@ export const HomePage: React.FC<HomePageProps> = ({
   return (
     <div className="bg-[#F4F2ED] dark:bg-gray-950 min-h-screen pb-6">
       <div className="max-w-7xl mx-auto px-3 sm:px-6 pt-4 space-y-4">
+
+        {/* Announcement banner */}
+        {activeAnnouncement && !dismissedAnnouncements.has(activeAnnouncement.id) && (() => {
+          const style = ANNOUNCEMENT_STYLES[activeAnnouncement.kind] || ANNOUNCEMENT_STYLES.info;
+          return (
+            <div role="status" className={`flex items-start gap-3 rounded-2xl border px-4 py-3 ${style.bg}`}>
+              <span className="text-lg leading-none mt-0.5 flex-shrink-0">{style.emoji}</span>
+              <div className="flex-1 min-w-0">
+                <p className="text-[13.5px] font-bold leading-snug">{activeAnnouncement.title}</p>
+                <p className="text-[12.5px] mt-0.5 leading-relaxed opacity-90 whitespace-pre-line">{activeAnnouncement.body}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => dismissAnnouncement(activeAnnouncement.id)}
+                aria-label="Dismiss announcement"
+                className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-black/5 dark:hover:bg-white/10 transition-colors flex-shrink-0"
+              >
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" /></svg>
+              </button>
+            </div>
+          );
+        })()}
 
         {/* Quick actions */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">

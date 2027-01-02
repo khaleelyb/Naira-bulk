@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Product, User } from '../types';
+import { Product, User, Announcement, AnnouncementKind } from '../types';
 import { CATEGORIES } from '../constants';
 import { getAllowedTransitions, ORDER_STATUS_LABELS } from '../utils/orderStatus';
 import type { UserPurchase } from '../services/dbService';
@@ -28,6 +28,7 @@ interface AdminDashboardProps {
   users: User[];
   orders: Order[];
   purchases: UserPurchase[];
+  announcements: Announcement[];
   currentUser: User;
   onDeleteProduct: (id: string) => void;
   onEditProduct: (product: Product) => void;   // ← NEW
@@ -35,10 +36,20 @@ interface AdminDashboardProps {
   onUpdateUser: (userId: string, updates: Partial<User>) => void;
   onUpdateOrderStatus: (orderId: string, status: Order['status']) => void;
   onImportProducts: (products: Omit<Product, 'id'>[]) => Promise<{ created: number; skipped: number }>;
+  onCreateAnnouncement: (input: {
+    title: string;
+    body: string;
+    kind: AnnouncementKind;
+    sendTelegram: boolean;
+    expiresAt: string | null;
+  }) => Promise<{ ok: boolean; sent?: number; total?: number; error?: string }>;
+  onToggleAnnouncement: (id: string, active: boolean) => void;
+  onDeleteAnnouncement: (id: string) => void;
+  onToggleFeatured: (productId: string, featured: boolean) => void;
   onBack: () => void;
 }
 
-type AdminTab = 'overview' | 'orders' | 'products' | 'users';
+type AdminTab = 'overview' | 'orders' | 'products' | 'announce' | 'users';
 
 const VerifiedBadge = () => (
   <span title="Verified" className="inline-flex items-center justify-center">
@@ -129,8 +140,9 @@ const urgencyLabel = (days: number, status: string): { text: string; cls: string
 };
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
-  products, users, orders, purchases, currentUser,
-  onDeleteProduct, onEditProduct, onDeleteUser, onUpdateUser, onUpdateOrderStatus, onImportProducts, onBack,
+  products, users, orders, purchases, announcements, currentUser,
+  onDeleteProduct, onEditProduct, onDeleteUser, onUpdateUser, onUpdateOrderStatus, onImportProducts,
+  onCreateAnnouncement, onToggleAnnouncement, onDeleteAnnouncement, onToggleFeatured, onBack,
 }) => {
   const [tab, setTab] = useState<AdminTab>('overview');
   const [productSearch, setProductSearch] = useState('');
@@ -146,6 +158,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [bulkCategoryChoice, setBulkCategoryChoice] = useState<string>('__auto__');
   const [importPriceIncreasePct, setImportPriceIncreasePct] = useState<number>(0);
   const [importPriceIncreaseNaira, setImportPriceIncreaseNaira] = useState<number>(0);
+  const [annTitle, setAnnTitle] = useState('');
+  const [annBody, setAnnBody] = useState('');
+  const [annKind, setAnnKind] = useState<AnnouncementKind>('info');
+  const [annSendTelegram, setAnnSendTelegram] = useState(true);
+  const [annExpires, setAnnExpires] = useState('');
+  const [annPublishing, setAnnPublishing] = useState(false);
+  const [annError, setAnnError] = useState('');
+  const [annResult, setAnnResult] = useState<string | null>(null);
 
   const categories = useMemo(() => {
     const fromProducts = products.map(p => p.category).filter(Boolean);
@@ -204,6 +224,38 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
   const handleRemoveBoost = (userId: string) => { onUpdateUser(userId, { isBoosted: false, boostedUntil: null }); };
   const handleToggleVerified = (user: User) => { onUpdateUser(user.id, { isVerified: !user.isVerified }); };
+
+  const handlePublishAnnouncement = async () => {
+    if (!annTitle.trim()) { setAnnError('Please add a title.'); return; }
+    if (!annBody.trim()) { setAnnError('Please add a message.'); return; }
+    setAnnPublishing(true);
+    setAnnError('');
+    setAnnResult(null);
+    const result = await onCreateAnnouncement({
+      title: annTitle.trim().slice(0, 80),
+      body: annBody.trim().slice(0, 300),
+      kind: annKind,
+      sendTelegram: annSendTelegram,
+      expiresAt: annExpires ? new Date(`${annExpires}T23:59:59`).toISOString() : null,
+    });
+    setAnnPublishing(false);
+    if (!result.ok) {
+      setAnnError(result.error || 'Could not publish the announcement. Please try again.');
+      return;
+    }
+    if (annSendTelegram) {
+      setAnnResult(result.total
+        ? `Published — Telegram broadcast sent to ${result.sent ?? 0} of ${result.total} users.`
+        : 'Published — no Telegram users to notify.');
+    } else {
+      setAnnResult('Published — it will show as a banner on the home page.');
+    }
+    setAnnTitle('');
+    setAnnBody('');
+    setAnnKind('info');
+    setAnnSendTelegram(true);
+    setAnnExpires('');
+  };
   const handleDeleteConfirm = () => {
     if (!confirmDelete) return;
     if (confirmDelete.type === 'product') onDeleteProduct(confirmDelete.id);
@@ -401,6 +453,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     { id: 'overview', label: 'Overview' },
     { id: 'orders', label: 'Orders', badge: pendingShipment.length },
     { id: 'products', label: 'Products' },
+    { id: 'announce', label: 'Announce' },
     { id: 'users', label: 'Users' },
   ];
 
@@ -996,6 +1049,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <td className="px-5 py-3 text-right">
                             <div className="flex items-center justify-end gap-2">
                               <button
+                                onClick={() => onToggleFeatured(p.id, !p.isFeatured)}
+                                title={p.isFeatured ? 'Remove from featured ads' : 'Show in featured ads on home'}
+                                className={`text-xs font-semibold px-2.5 py-1 rounded-lg border transition-all ${
+                                  p.isFeatured
+                                    ? 'bg-amber-400 text-amber-950 border-amber-400'
+                                    : 'text-amber-500 hover:text-white hover:bg-amber-400 border-amber-200 dark:border-amber-800'
+                                }`}
+                              >
+                                {p.isFeatured ? '★ Featured' : '☆ Feature'}
+                              </button>
+                              <button
                                 onClick={() => onEditProduct(p)}
                                 className="text-xs font-semibold text-blue-500 hover:text-white hover:bg-blue-500 px-2.5 py-1 rounded-lg border border-blue-200 dark:border-blue-800 transition-all"
                               >
@@ -1015,6 +1079,168 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </tbody>
                 </table>
                 {filteredProducts.length === 0 && <div className="text-center py-12 text-gray-400">No products found</div>}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ══ ANNOUNCE ══════════════════════════════════════════════════════════ */}
+        {tab === 'announce' && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Compose */}
+              <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 p-5 space-y-4">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-lg bg-indigo-50 dark:bg-indigo-900/20 flex items-center justify-center flex-shrink-0">
+                    <svg className="w-4 h-4 text-indigo-500" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M10.34 15.84c-.688-.06-1.386-.09-2.09-.09H7.5a4.5 4.5 0 1 1 0-9h.75c.704 0 1.402-.03 2.09-.09m0 9.18c.253.962.584 1.892.985 2.783.247.55.06 1.21-.463 1.511l-.657.38c-.551.318-1.26.117-1.527-.461a20.845 20.845 0 0 1-1.44-4.282m3.102.069a18.03 18.03 0 0 1-.59-4.59c0-1.586.205-3.124.59-4.59m0 9.18a23.848 23.848 0 0 1 8.835 2.535M10.34 6.66a23.847 23.847 0 0 0 8.835-2.535m0 0A23.74 23.74 0 0 0 18.795 3m.38 1.125a23.91 23.91 0 0 1 1.014 5.395m-1.014 8.855c-.118.38-.245.754-.38 1.125m.38-1.125a23.91 23.91 0 0 0 1.014-5.395m0-3.46c.495.413.811 1.035.811 1.73 0 .695-.316 1.317-.811 1.73m0-3.46a24.347 24.347 0 0 1 0 3.46" /></svg>
+                  </div>
+                  <div>
+                    <p className="text-sm font-bold text-gray-900 dark:text-white">New announcement</p>
+                    <p className="text-xs text-gray-400">Shows as a banner on the home page · optionally broadcast on Telegram</p>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-1.5">Title</label>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={annTitle}
+                    onChange={e => { setAnnTitle(e.target.value); setAnnError(''); }}
+                    placeholder="e.g. New listings just dropped!"
+                    className="w-full px-3 py-2.5 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-gray-700 dark:text-gray-200 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-1.5">Message</label>
+                  <textarea
+                    rows={3}
+                    maxLength={300}
+                    value={annBody}
+                    onChange={e => { setAnnBody(e.target.value); setAnnError(''); }}
+                    placeholder="Write a short update, promo or ad..."
+                    className="w-full px-3 py-2.5 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-gray-700 dark:text-gray-200 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-400 resize-none"
+                  />
+                  <p className="text-xs text-gray-400 mt-1 text-right">{annBody.length}/300</p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-1.5">Type</label>
+                  <div className="flex gap-2 flex-wrap">
+                    {([
+                      { key: 'info', label: '📣 Info' },
+                      { key: 'promo', label: '🔥 Promo' },
+                      { key: 'update', label: '🛠️ Update' },
+                    ] as { key: AnnouncementKind; label: string }[]).map(k => (
+                      <button
+                        key={k.key}
+                        type="button"
+                        onClick={() => setAnnKind(k.key)}
+                        className={`text-xs font-semibold px-3 py-1.5 rounded-lg border transition-colors ${
+                          annKind === k.key
+                            ? 'bg-indigo-500 text-white border-indigo-500'
+                            : 'bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:border-indigo-300'
+                        }`}
+                      >
+                        {k.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-1.5">Expires (optional)</label>
+                    <input
+                      type="date"
+                      value={annExpires}
+                      onChange={e => setAnnExpires(e.target.value)}
+                      className="w-full px-3 py-2.5 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-gray-700 dark:text-gray-300 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                    />
+                  </div>
+                  <div className="flex items-end">
+                    <label className="flex items-center gap-2.5 cursor-pointer px-3 py-2.5 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 w-full">
+                      <input
+                        type="checkbox"
+                        checked={annSendTelegram}
+                        onChange={e => setAnnSendTelegram(e.target.checked)}
+                        className="w-4 h-4 accent-indigo-500"
+                      />
+                      <span className="text-xs font-semibold text-gray-600 dark:text-gray-300">Also send on Telegram (all users)</span>
+                    </label>
+                  </div>
+                </div>
+
+                {annError && (
+                  <p className="text-xs text-red-500 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg px-3 py-2">{annError}</p>
+                )}
+                {annResult && (
+                  <p className="text-xs text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-lg px-3 py-2">{annResult}</p>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handlePublishAnnouncement}
+                  disabled={annPublishing}
+                  className="w-full bg-indigo-500 hover:bg-indigo-600 text-white text-sm font-bold py-2.5 rounded-xl transition-colors disabled:opacity-50"
+                >
+                  {annPublishing ? 'Publishing…' : 'Publish announcement'}
+                </button>
+              </div>
+
+              {/* History */}
+              <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 overflow-hidden">
+                <div className="px-5 py-3 border-b border-gray-100 dark:border-gray-800">
+                  <span className="text-sm font-semibold text-gray-700 dark:text-gray-300">{announcements.length} announcement{announcements.length === 1 ? '' : 's'}</span>
+                </div>
+                {announcements.length === 0 ? (
+                  <div className="text-center py-12 text-sm text-gray-400">No announcements yet</div>
+                ) : (
+                  <div className="divide-y divide-gray-50 dark:divide-gray-800">
+                    {announcements.map(a => (
+                      <div key={a.id} className="px-5 py-3.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-gray-900 dark:text-white truncate">{a.title}</p>
+                            <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 whitespace-pre-line line-clamp-3">{a.body}</p>
+                          </div>
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border flex-shrink-0 ${
+                            a.kind === 'promo'
+                              ? 'bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-800'
+                              : a.kind === 'update'
+                                ? 'bg-teal-50 dark:bg-teal-900/20 text-teal-600 dark:text-teal-400 border-teal-200 dark:border-teal-800'
+                                : 'bg-indigo-50 dark:bg-indigo-900/20 text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800'
+                          }`}>
+                            {a.kind.toUpperCase()}
+                          </span>
+                        </div>
+                        <div className="flex items-center flex-wrap gap-2 mt-2">
+                          <span className="text-[11px] text-gray-400">{formatDate(a.createdAt)}</span>
+                          {a.sendTelegram && <span className="text-[11px] text-gray-400">· ✈️ Telegram</span>}
+                          {a.expiresAt && <span className="text-[11px] text-gray-400">· expires {new Date(a.expiresAt).toLocaleDateString('en-NG', { day: 'numeric', month: 'short' })}</span>}
+                          <span className={`text-[11px] font-semibold ${a.active ? 'text-emerald-500' : 'text-gray-400'}`}>· {a.active ? 'Active' : 'Paused'}</span>
+                          <div className="ml-auto flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onToggleAnnouncement(a.id, !a.active)}
+                              className="text-xs font-semibold text-blue-500 hover:text-white hover:bg-blue-500 px-2 py-1 rounded-lg border border-blue-200 dark:border-blue-800 transition-all"
+                            >
+                              {a.active ? 'Pause' : 'Resume'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteAnnouncement(a.id)}
+                              className="text-xs font-semibold text-red-500 hover:text-white hover:bg-red-500 px-2 py-1 rounded-lg border border-red-200 dark:border-red-800 transition-all"
+                            >
+                              Del
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           </div>

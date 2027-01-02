@@ -16,7 +16,7 @@ import { ProductDetailPage } from './components/ProductDetailPage';
 import { ShopProductsPage } from './components/ShopProductsPage';
 import { AdminDashboard } from './components/AdminDashboard';
 import { Toast } from './components/Toast';
-import { Product, User, Theme, Message, MessageThread, Page } from './types';
+import { Product, User, Theme, Message, MessageThread, Page, Announcement, AnnouncementKind } from './types';
 import { ChatView } from './components/ChatView';
 import { MessageModal } from './components/MessageModal';
 import * as db from './services/dbService';
@@ -57,6 +57,7 @@ const App: React.FC = () => {
   const [users, setUsers] = useState<User[]>([]);
   const [orders, setOrders] = useState<Order[]>([]); // ADDED: orders state
   const [buyRequests, setBuyRequests] = useState<BuyRequest[]>([]);
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [, setBuyRequestTick] = useState(0);
   const [purchases, setPurchases] = useState<UserPurchase[]>([]);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -129,10 +130,11 @@ const App: React.FC = () => {
   const refreshMarketplaceData = useCallback(async () => {
     try {
       if (currentUser?.id) await db.expireBuyRequests();
-      const [productsData, usersData, threadsData, ordersData, purchasesData, buyRequestsData] = await Promise.all([
+      const [productsData, usersData, threadsData, ordersData, purchasesData, buyRequestsData, announcementsData] = await Promise.all([
         db.getProducts(), db.getUsers(), db.getThreads(), db.getOrders(),
         currentUser?.id ? db.getPurchases() : Promise.resolve([]),
         currentUser?.id ? db.getBuyRequests() : Promise.resolve([]),
+        db.getAnnouncements(),
       ]);
       setProducts(productsData);
       setUsers(usersData);
@@ -140,6 +142,7 @@ const App: React.FC = () => {
       setOrders(ordersData);
       setPurchases(purchasesData);
       setBuyRequests(buyRequestsData);
+      setAnnouncements(announcementsData);
       if (currentUser?.id) {
         const [savedIds, freshUser] = await Promise.all([
           db.getSavedProductIds(currentUser.id),
@@ -349,10 +352,11 @@ const App: React.FC = () => {
     setIsLoading(true);
     try {
       if (currentUser?.id) await db.expireBuyRequests();
-      const [productsData, usersData, threadsData, ordersData, purchasesData, buyRequestsData] = await Promise.all([
+      const [productsData, usersData, threadsData, ordersData, purchasesData, buyRequestsData, announcementsData] = await Promise.all([
         db.getProducts(), db.getUsers(), db.getThreads(), db.getOrders(),
         currentUser ? db.getPurchases() : Promise.resolve([]),
         currentUser ? db.getBuyRequests() : Promise.resolve([]),
+        db.getAnnouncements(),
       ]);
       setProducts(productsData);
       setUsers(usersData);
@@ -360,6 +364,7 @@ const App: React.FC = () => {
       setOrders(ordersData);
       setPurchases(purchasesData);
       setBuyRequests(buyRequestsData);
+      setAnnouncements(announcementsData);
       if (currentUser) {
         const [savedIds, freshUser] = await Promise.all([
           db.getSavedProductIds(currentUser.id),
@@ -876,6 +881,67 @@ const handleSaveBuyerDetails = async (email: string, address: string, phone: str
     }
   };
 
+  const handleCreateAnnouncement = async (input: {
+    title: string;
+    body: string;
+    kind: AnnouncementKind;
+    sendTelegram: boolean;
+    expiresAt: string | null;
+  }): Promise<{ ok: boolean; sent?: number; total?: number; error?: string }> => {
+    if (!currentUser) return { ok: false, error: 'Please sign in again.' };
+    const created = await db.createAnnouncement(input, currentUser.id);
+    if (!created) return { ok: false, error: 'Could not save the announcement. Please try again.' };
+    setAnnouncements(prev => [created, ...prev]);
+    if (input.sendTelegram) {
+      try {
+        const { data, error } = await supabase.functions.invoke('telegram-notify', {
+          body: { type: 'broadcast', announcementId: created.id },
+        });
+        if (error) throw error;
+        const sent = Number((data as { sent?: number } | null)?.sent ?? 0);
+        const total = Number((data as { total?: number } | null)?.total ?? 0);
+        showToast(`📣 Announcement published — Telegram broadcast sent to ${sent} users.`);
+        return { ok: true, sent, total };
+      } catch (err) {
+        console.error('broadcast:', err);
+        showToast('📣 Announcement published, but the Telegram broadcast failed.');
+        return { ok: true, sent: 0, total: 0 };
+      }
+    }
+    showToast('📣 Announcement published.');
+    return { ok: true };
+  };
+
+  const handleToggleAnnouncement = async (id: string, active: boolean) => {
+    const ok = await db.updateAnnouncement(id, { active });
+    if (ok) {
+      setAnnouncements(prev => prev.map(a => a.id === id ? { ...a, active } : a));
+      showToast(active ? '📣 Announcement resumed.' : 'Announcement paused.');
+    } else {
+      showToast('Could not update the announcement.');
+    }
+  };
+
+  const handleDeleteAnnouncement = async (id: string) => {
+    const ok = await db.deleteAnnouncement(id);
+    if (ok) {
+      setAnnouncements(prev => prev.filter(a => a.id !== id));
+      showToast('Announcement deleted.');
+    } else {
+      showToast('Could not delete the announcement.');
+    }
+  };
+
+  const handleToggleFeatured = async (productId: string, featured: boolean) => {
+    const ok = await db.updateProduct(productId, { isFeatured: featured });
+    if (ok) {
+      setProducts(prev => prev.map(p => p.id === productId ? { ...p, isFeatured: featured } : p));
+      showToast(featured ? '⭐ Product marked as featured.' : 'Product removed from featured.');
+    } else {
+      showToast('Could not update the product.');
+    }
+  };
+
   // Order status update handler — enforces role-based transitions and guards against races.
   const handleUpdateOrderStatus = async (orderId: string, status: Order['status']) => {
     const order = orders.find(o => o.id === orderId);
@@ -1233,6 +1299,7 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
               users={users} 
               orders={orders}
               purchases={purchases}
+              announcements={announcements}
               currentUser={currentUser} 
               onDeleteProduct={handleAdminDeleteProduct}
               onEditProduct={handleAdminEditProduct}
@@ -1240,6 +1307,10 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
               onUpdateUser={handleAdminUpdateUser} 
               onUpdateOrderStatus={handleUpdateOrderStatus}
               onImportProducts={handleAdminImportProducts}
+              onCreateAnnouncement={handleCreateAnnouncement}
+              onToggleAnnouncement={handleToggleAnnouncement}
+              onDeleteAnnouncement={handleDeleteAnnouncement}
+              onToggleFeatured={handleToggleFeatured}
               onBack={handleBack} 
             />
           : <AuthPrompt page="home" onLoginClick={() => setAuthModal({ isOpen: true, view: 'login' })} />;
@@ -1499,6 +1570,7 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
           <HomePage
             products={homeProducts}
             users={users}
+            announcements={announcements}
             currentUser={currentUser}
             savedProductIds={savedProductIds}
             onToggleSave={handleToggleSave}

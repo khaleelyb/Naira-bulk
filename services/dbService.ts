@@ -3,7 +3,7 @@ import type { OrderStatus } from '../utils/orderStatus';
 import type { BuyRequestStatus } from '../utils/buyRequest';
 import { isAdminUsername } from '../utils/admin';
 import { notifyTelegram } from './notificationService';
-import { Product, User, MessageThread, Message, Theme } from '../types';
+import { Product, User, MessageThread, Message, Theme, Announcement, AnnouncementKind } from '../types';
 
 // ── Theme ─────────────────────────────────────────────────────────────────────
 export const getTheme = (): Theme => {
@@ -111,6 +111,7 @@ export const getProducts = async (): Promise<Product[]> => {
             id: p.id, title: p.title, price: p.price, category: p.category,
             images: parseImages(p.image), location: p.location,
             nationwideDelivery: p.nationwide_delivery ?? true,
+            isFeatured: p.is_featured ?? false,
             date: p.date,
             description: p.description, sellerId: p.seller_id,
         }));
@@ -124,12 +125,14 @@ export const createProduct = async (product: Omit<Product, 'id'>): Promise<Produ
             .insert({ title: product.title, price: product.price, category: product.category,
                 image: JSON.stringify(product.images), location: product.location,
                 nationwide_delivery: product.nationwideDelivery ?? true,
+                is_featured: product.isFeatured ?? false,
                 date: product.date, description: product.description, seller_id: product.sellerId })
             .select().single();
         if (error) throw error;
         return { id: data.id, title: data.title, price: data.price, category: data.category,
             images: parseImages(data.image), location: data.location,
             nationwideDelivery: data.nationwide_delivery ?? true,
+            isFeatured: data.is_featured ?? false,
             date: data.date,
             description: data.description, sellerId: data.seller_id };
     } catch (e) { console.error('createProduct:', e); return null; }
@@ -146,6 +149,7 @@ export const updateProduct = async (productId: string, updates: Partial<Product>
         if (updates.images) payload.image = JSON.stringify(updates.images);
         if (updates.location) payload.location = updates.location;
         if (updates.nationwideDelivery !== undefined) payload.nationwide_delivery = updates.nationwideDelivery;
+        if (updates.isFeatured !== undefined) payload.is_featured = updates.isFeatured;
         const { error } = await supabase.from('products').update(payload).eq('id', productId);
         if (error) throw error;
         return true;
@@ -158,6 +162,86 @@ export const deleteProduct = async (productId: string): Promise<boolean> => {
         if (error) throw error;
         return true;
     } catch (e) { console.error('deleteProduct:', e); return false; }
+};
+
+// ── Announcements ─────────────────────────────────────────────────────────────
+export interface AnnouncementInput {
+    title: string;
+    body: string;
+    kind: AnnouncementKind;
+    sendTelegram: boolean;
+    expiresAt: string | null;
+}
+
+const rowToAnnouncement = (a: any): Announcement => ({
+    id: a.id,
+    title: a.title,
+    body: a.body,
+    kind: (a.kind ?? 'info') as AnnouncementKind,
+    sendTelegram: a.send_telegram ?? false,
+    active: a.active ?? true,
+    expiresAt: a.expires_at ?? null,
+    createdBy: a.created_by ?? null,
+    createdAt: a.created_at,
+});
+
+export const getAnnouncements = async (): Promise<Announcement[]> => {
+    try {
+        const { data, error } = await supabase
+            .from('announcements')
+            .select('*')
+            .order('created_at', { ascending: false });
+        if (error) throw error;
+        return (data || []).map(rowToAnnouncement);
+    } catch (e) { console.error('getAnnouncements:', e); return []; }
+};
+
+export const createAnnouncement = async (
+    input: AnnouncementInput,
+    createdBy: string
+): Promise<Announcement | null> => {
+    try {
+        const { data, error } = await supabase
+            .from('announcements')
+            .insert({
+                title: input.title,
+                body: input.body,
+                kind: input.kind,
+                send_telegram: input.sendTelegram,
+                active: true,
+                expires_at: input.expiresAt,
+                created_by: createdBy,
+            })
+            .select().single();
+        if (error) throw error;
+        return rowToAnnouncement(data);
+    } catch (e) { console.error('createAnnouncement:', e); return null; }
+};
+
+export const updateAnnouncement = async (
+    announcementId: string,
+    updates: Partial<Announcement>
+): Promise<boolean> => {
+    try {
+        const payload: Record<string, unknown> = {};
+        if (updates.title !== undefined) payload.title = updates.title;
+        if (updates.body !== undefined) payload.body = updates.body;
+        if (updates.kind !== undefined) payload.kind = updates.kind;
+        if (updates.active !== undefined) payload.active = updates.active;
+        if (updates.expiresAt !== undefined) payload.expires_at = updates.expiresAt;
+        if (!Object.keys(payload).length) return true;
+        const { error } = await supabase.from('announcements').update(payload).eq('id', announcementId);
+        if (error) throw error;
+        return true;
+    } catch (e) { console.error('updateAnnouncement:', e); return false; }
+};
+
+export const deleteAnnouncement = async (announcementId: string): Promise<boolean> => {
+    try {
+        const { error } = await supabase.from('announcements').delete().eq('id', announcementId);
+        if (error) throw error;
+        return true;
+    } catch (e) { console.error('deleteAnnouncement:', e); return false; }
 };
 
 // ── Saved products ────────────────────────────────────────────────────────────

@@ -390,6 +390,65 @@ Deno.serve(async req => {
       return json({ ok: true, sent });
     }
 
+    if (type === 'broadcast') {
+      const announcementId = typeof body.announcementId === 'string' ? body.announcementId : '';
+      if (!UUID_RE.test(announcementId)) return json({ error: 'Invalid announcement.' }, 400);
+
+      const { data: actorProfile, error: actorError } = await admin
+        .from('users')
+        .select('is_admin')
+        .eq('id', user.id)
+        .maybeSingle();
+      if (actorError) throw actorError;
+      if (actorProfile?.is_admin !== true) {
+        return json({ error: 'Only admins can send announcements.' }, 403);
+      }
+
+      const { data: announcement, error: announcementError } = await admin
+        .from('announcements')
+        .select('id, title, body, kind')
+        .eq('id', announcementId)
+        .maybeSingle();
+      if (announcementError) throw announcementError;
+      if (!announcement) return json({ error: 'Announcement not found.' }, 404);
+
+      const { data: recipients, error: recipientsError } = await admin
+        .from('users')
+        .select('telegram_id')
+        .not('telegram_id', 'is', null);
+      if (recipientsError) throw recipientsError;
+
+      const chatIds = (recipients ?? [])
+        .map(recipient => recipient.telegram_id)
+        .filter((id): id is string | number => id !== null && id !== undefined && String(id).length > 0);
+
+      if (!chatIds.length) return json({ ok: true, sent: 0, total: 0 });
+
+      const kindEmoji: Record<string, string> = { info: '📣', promo: '🔥', update: '🛠️' };
+      const emoji = kindEmoji[String(announcement.kind ?? 'info')] || '📣';
+      const text = [
+        `${emoji} <b>${escapeHtml(announcement.title)}</b>`,
+        '',
+        escapeHtml(announcement.body).replaceAll('\n', '<br>'),
+      ].join('\n');
+
+      // Telegram allows roughly 30 messages/second globally; send in chunks with a
+      // short pause between them so large broadcasts stay under the limit.
+      const CHUNK_SIZE = 20;
+      let sent = 0;
+      for (let i = 0; i < chatIds.length; i += CHUNK_SIZE) {
+        const chunk = chatIds.slice(i, i + CHUNK_SIZE);
+        const results = await Promise.all(
+          chunk.map(chatId => sendTelegram(chatId, text, { text: 'Open NairaBulk' }))
+        );
+        sent += results.filter(Boolean).length;
+        if (i + CHUNK_SIZE < chatIds.length) {
+          await new Promise(resolve => setTimeout(resolve, 1000));
+        }
+      }
+      return json({ ok: true, sent, total: chatIds.length });
+    }
+
     return json({ error: 'Unsupported notification type.' }, 400);
   } catch (error) {
     console.error('telegram-notify failed:', error);
