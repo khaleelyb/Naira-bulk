@@ -275,7 +275,8 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
     return saved && CATEGORIES.includes(saved) ? saved : CATEGORIES[0];
   });
   const [price, setPrice] = useState('');
-  const [location, setLocation] = useState('Nationwide');
+  const [location, setLocation] = useState('Lagos');
+  const [nationwideDelivery, setNationwideDelivery] = useState(true);
   const [description, setDescription] = useState('');
   const [images, setImages] = useState<string[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -318,7 +319,8 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
         setTitle(productToEdit.title);
         setCategory(productToEdit.category);
         setPrice(String(productToEdit.price));
-        setLocation(productToEdit.location || 'Nationwide');
+        setLocation(productToEdit.location || 'Lagos');
+        setNationwideDelivery(productToEdit.nationwideDelivery ?? true);
         setDescription(productToEdit.description);
         setImages(productToEdit.images || []);
         setError('');
@@ -354,7 +356,8 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
     setTitle('');
     setCategory(cat);
     setPrice('');
-    setLocation('Nationwide');
+    setLocation('Lagos');
+    setNationwideDelivery(true);
     setDescription(CATEGORY_TEMPLATES[cat]?.template || '');
     setImages([]);
     setIsProcessing(false);
@@ -422,9 +425,9 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
     setError('');
     localStorage.setItem('nairabulk-last-category', category);
     if (isEditMode) {
-      onUpdateProduct({ ...productToEdit, title: title.trim(), category, price: Number(price), description, images, location });
+      onUpdateProduct({ ...productToEdit, title: title.trim(), category, price: Number(price), description, images, location, nationwideDelivery });
     } else {
-      onAddProduct({ title: title.trim(), category, price: Number(price), description, images, location });
+      onAddProduct({ title: title.trim(), category, price: Number(price), description, images, location, nationwideDelivery });
     }
     handleClose();
   };
@@ -546,33 +549,52 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
           <div className="h-2 bg-[#F4F2ED] dark:bg-gray-900" />
 
           {/* Price + Location */}
-          <div className="px-4 py-3 grid grid-cols-1 sm:grid-cols-2 gap-3 bg-white dark:bg-gray-950">
-            <div className="flex items-center h-12 rounded-lg border border-gray-300 dark:border-gray-700 px-3 focus-within:border-[#4338CA] focus-within:ring-1 focus-within:ring-[#4338CA]">
-              <span className="text-gray-500 mr-2">₦</span>
-              <input
-                type="number"
-                inputMode="numeric"
-                min="0"
-                value={price}
-                onChange={e => { setPrice(e.target.value); setError(''); }}
-                placeholder="Price*"
-                className="w-full bg-transparent text-gray-900 dark:text-gray-100 text-[15px] focus:outline-none"
-                required
-              />
+          <div className="px-4 py-3 bg-white dark:bg-gray-950">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="flex items-center h-12 rounded-lg border border-gray-300 dark:border-gray-700 px-3 focus-within:border-[#4338CA] focus-within:ring-1 focus-within:ring-[#4338CA]">
+                <span className="text-gray-500 mr-2">₦</span>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min="0"
+                  value={price}
+                  onChange={e => { setPrice(e.target.value); setError(''); }}
+                  placeholder="Price*"
+                  className="w-full bg-transparent text-gray-900 dark:text-gray-100 text-[15px] focus:outline-none"
+                  required
+                />
+              </div>
+              <div className="relative">
+                <select
+                  value={location}
+                  onChange={e => { setLocation(e.target.value); setError(''); }}
+                  aria-label="Select Location"
+                  className="w-full h-12 px-4 pr-9 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 text-[15px] appearance-none focus:outline-none focus:border-[#4338CA] focus:ring-1 focus:ring-[#4338CA]"
+                >
+                  {NIGERIA_STATES.map(s => <option key={s} value={s}>{s}</option>)}
+                </select>
+                <svg className="w-5 h-5 text-gray-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
+                </svg>
+              </div>
             </div>
-            <div className="relative">
-              <select
-                value={location}
-                onChange={e => { setLocation(e.target.value); setError(''); }}
-                aria-label="Select Location"
-                className="w-full h-12 px-4 pr-9 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 text-[15px] appearance-none focus:outline-none focus:border-[#4338CA] focus:ring-1 focus:ring-[#4338CA]"
+
+            {/* Nationwide delivery toggle */}
+            <div className="flex items-center justify-between gap-3 mt-3">
+              <div>
+                <p className="text-[15px] font-medium text-gray-700 dark:text-gray-200">Nationwide delivery</p>
+                <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">Buyers anywhere in Nigeria can order this item</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={nationwideDelivery}
+                aria-label="Nationwide delivery"
+                onClick={() => setNationwideDelivery(v => !v)}
+                className={`relative w-12 h-7 rounded-full flex-shrink-0 transition-colors duration-200 ${nationwideDelivery ? 'bg-[#4338CA]' : 'bg-gray-300 dark:bg-gray-700'}`}
               >
-                <option value="Nationwide">Nationwide</option>
-                {NIGERIA_STATES.map(s => <option key={s} value={s}>{s}</option>)}
-              </select>
-              <svg className="w-5 h-5 text-gray-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
-              </svg>
+                <span className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow transition-transform duration-200 ${nationwideDelivery ? 'translate-x-5' : ''}`} />
+              </button>
             </div>
           </div>
 

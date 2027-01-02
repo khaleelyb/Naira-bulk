@@ -804,7 +804,7 @@ const handleSaveBuyerDetails = async (email: string, address: string, phone: str
   // --- PRODUCTS ---
   const handleAddProduct = async (data: Omit<Product, 'id' | 'sellerId' | 'date'>) => {
     if (!currentUser) { setAuthModal({ isOpen: true, view: 'login' }); showToast('Please log in to post.'); return; }
-    const p = await db.createProduct({ ...data, sellerId: currentUser.id, location: data.location || 'Nationwide', date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) });
+    const p = await db.createProduct({ ...data, sellerId: currentUser.id, location: data.location || 'Lagos', date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) });
     if (p) { setProducts(prev => [p, ...prev]); showToast('Listing published!'); }
     else showToast('Error publishing listing.');
   };

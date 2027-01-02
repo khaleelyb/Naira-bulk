@@ -109,7 +109,9 @@ export const getProducts = async (): Promise<Product[]> => {
         if (error) throw error;
         return (data || []).map(p => ({
             id: p.id, title: p.title, price: p.price, category: p.category,
-            images: parseImages(p.image), location: p.location, date: p.date,
+            images: parseImages(p.image), location: p.location,
+            nationwideDelivery: p.nationwide_delivery ?? true,
+            date: p.date,
             description: p.description, sellerId: p.seller_id,
         }));
     } catch (e) { console.error('getProducts:', e); return []; }
@@ -121,11 +123,14 @@ export const createProduct = async (product: Omit<Product, 'id'>): Promise<Produ
             .from('products')
             .insert({ title: product.title, price: product.price, category: product.category,
                 image: JSON.stringify(product.images), location: product.location,
+                nationwide_delivery: product.nationwideDelivery ?? true,
                 date: product.date, description: product.description, seller_id: product.sellerId })
             .select().single();
         if (error) throw error;
         return { id: data.id, title: data.title, price: data.price, category: data.category,
-            images: parseImages(data.image), location: data.location, date: data.date,
+            images: parseImages(data.image), location: data.location,
+            nationwideDelivery: data.nationwide_delivery ?? true,
+            date: data.date,
             description: data.description, sellerId: data.seller_id };
     } catch (e) { console.error('createProduct:', e); return null; }
 };
@@ -140,6 +145,7 @@ export const updateProduct = async (productId: string, updates: Partial<Product>
         };
         if (updates.images) payload.image = JSON.stringify(updates.images);
         if (updates.location) payload.location = updates.location;
+        if (updates.nationwideDelivery !== undefined) payload.nationwide_delivery = updates.nationwideDelivery;
         const { error } = await supabase.from('products').update(payload).eq('id', productId);
         if (error) throw error;
         return true;

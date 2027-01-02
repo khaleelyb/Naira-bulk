@@ -5,6 +5,8 @@ export interface Product {
   category: string;
   images: string[];
   location: string;
+  /** Whether the seller delivers to buyers anywhere in Nigeria. */
+  nationwideDelivery?: boolean;
   date: string;
   description: string;
   sellerId: string;
