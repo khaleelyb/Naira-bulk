@@ -5,6 +5,13 @@ import { PaymentModal, type BuyRequestDetails } from './PaymentModal';
 import { ShareButtons } from './ShareButtons';
 import { openTelegramLink } from '../services/telegram';
 import { buildProductUrl, productShareText } from '../utils/share';
+import {
+  formatListingExpiryDate,
+  getListingCountdownText,
+  getListingLifecycleState,
+  getListingStatusText,
+  isListingExpiringSoon,
+} from '../utils/listingLifecycle';
 import type { BuyRequest, Order } from '../services/dbService';
 import {
   ACTIVE_ORDER_STATUSES,
@@ -82,6 +89,13 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   const [payRequest, setPayRequest] = useState<BuyRequest | null>(null);
   const [descExpanded, setDescExpanded] = useState(false);
   const [reported, setReported] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+
+  // Keep expiry/status notices accurate while the detail page stays open.
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Reset local UI when switching between products
   useEffect(() => {
@@ -109,6 +123,52 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
 
   const isOwnListing = currentUser?.id === product.sellerId;
   const boosted = isActiveBoosted(seller);
+  const lifecycleState = getListingLifecycleState(product, now);
+  const listingStatusText = getListingStatusText(lifecycleState);
+  const listingUnavailable = lifecycleState.unavailable;
+  const listingExpiryDate = formatListingExpiryDate(product.expiresAt);
+  const listingCountdown = getListingCountdownText(product, now);
+  const listingExpiringSoon = isListingExpiringSoon(product, now);
+
+  const statusBanner = lifecycleState.expired
+    ? {
+        tone: 'amber',
+        title: 'This listing is no longer available',
+        body: isOwnListing
+          ? `It expired${listingExpiryDate ? ` on ${listingExpiryDate}` : ''}. Go to Profile → My Listings and tap “Still available” to renew it for 14 more days.`
+          : `It expired${listingExpiryDate ? ` on ${listingExpiryDate}` : ''}. The seller can renew it with “Still available”, or you can message them to check.`,
+      }
+    : lifecycleState.status === 'sold'
+      ? {
+          tone: 'rose',
+          title: 'This item has been sold',
+          body: isOwnListing
+            ? 'You marked this listing as sold. Tap “Still available” in My Listings if it is available again.'
+            : 'The seller marked this item as sold, so it is no longer available to request.',
+        }
+      : lifecycleState.status === 'unavailable'
+        ? {
+            tone: 'gray',
+            title: 'This listing is unavailable',
+            body: isOwnListing
+              ? 'You marked this listing as unavailable. Tap “Still available” in My Listings to relist it.'
+              : 'The seller marked this item as unavailable. It is hidden from buyers for now.',
+          }
+        : listingExpiringSoon
+          ? {
+              tone: 'amber',
+              title: `Expiring soon — ${listingCountdown.toLowerCase()}${listingExpiryDate ? ` (${listingExpiryDate})` : ''}`,
+              body: isOwnListing
+                ? 'Listings expire 14 days after they are posted or renewed. Tap “Still available” in My Listings to renew it.'
+                : 'This listing will disappear automatically when it expires. Message the seller if you are still interested.',
+            }
+          : null;
+
+  const bannerToneClass = statusBanner?.tone === 'rose'
+    ? 'bg-rose-50 dark:bg-rose-900/15 border-rose-200 dark:border-rose-800/50 text-rose-800 dark:text-rose-200'
+    : statusBanner?.tone === 'gray'
+      ? 'bg-gray-100 dark:bg-gray-800/70 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200'
+      : 'bg-amber-50 dark:bg-amber-900/15 border-amber-200 dark:border-amber-800/50 text-amber-900 dark:text-amber-200';
 
   // Turn "Label: value" lines from the description into spec chips
   const specPairs = useMemo(() => {
@@ -132,7 +192,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
 
   const handleRequestBuy = () => {
     if (!currentUser) { onLoginClick(); return; }
-    if (isOwnListing) return;
+    if (isOwnListing || listingUnavailable) return;
     setPayRequest(null);
     setIsPaymentModalOpen(true);
   };
@@ -169,6 +229,12 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   );
   const inSafeDealOrder = hasActiveOrderForProduct(orders, product.id);
   const itemUnavailable = !myApprovedRequest && !myActiveOrder && (reservedByOther || inSafeDealOrder);
+
+  useEffect(() => {
+    if (!listingUnavailable) return;
+    setIsPaymentModalOpen(false);
+    setPayRequest(null);
+  }, [listingUnavailable]);
 
   const handleReport = () => {
     if (reported) return;
@@ -209,6 +275,13 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
       </div>
 
       <div className="max-w-5xl mx-auto sm:px-6 sm:pt-4">
+        {statusBanner && (
+          <div role="status" className={`mx-3 sm:mx-0 mt-3 sm:mt-0 mb-2.5 sm:mb-4 rounded-xl border px-3.5 py-3 ${bannerToneClass}`}>
+            <p className="text-[13px] font-bold leading-snug">{statusBanner.title}</p>
+            <p className="mt-0.5 text-[12px] leading-relaxed opacity-90">{statusBanner.body}</p>
+          </div>
+        )}
+
         {/* ── IMAGE ── */}
         <div className="relative bg-white dark:bg-gray-900 overflow-hidden sm:rounded-xl border-b sm:border border-gray-100 dark:border-gray-800">
           <div
@@ -336,6 +409,14 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                       >
                         View Safe Deal
                       </button>
+                    ) : listingUnavailable ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="h-11 flex items-center justify-center gap-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 font-semibold text-sm cursor-not-allowed"
+                      >
+                        {lifecycleState.status === 'sold' ? 'Sold' : lifecycleState.expired ? 'Listing expired' : 'Unavailable'}
+                      </button>
                     ) : myApprovedRequest ? (
                       <button
                         onClick={() => handleOpenApprovedPayment(myApprovedRequest)}
@@ -376,7 +457,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                   </div>
 
                   {/* Request / reservation status */}
-                  {myApprovedRequest && (
+                  {myApprovedRequest && !listingUnavailable && (
                     <div className="mt-2.5 rounded-lg bg-[#EEF2FF] dark:bg-indigo-900/15 border border-indigo-100 dark:border-indigo-800/40 px-3 py-2.5">
                       <p className="text-[12px] text-[#3730A3] dark:text-indigo-300 leading-relaxed">
                         <b>Seller accepted your request.</b> Pay ₦{myApprovedRequest.amount.toLocaleString()} within{' '}
@@ -384,7 +465,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                       </p>
                     </div>
                   )}
-                  {myPendingRequest && (
+                  {myPendingRequest && !listingUnavailable && (
                     <div className="mt-2.5 rounded-lg bg-amber-50 dark:bg-amber-900/10 border border-amber-200 dark:border-amber-800/40 px-3 py-2.5 flex items-start justify-between gap-3">
                       <div>
                         <p className="text-[12px] font-semibold text-amber-800 dark:text-amber-300">
@@ -405,7 +486,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                       )}
                     </div>
                   )}
-                  {itemUnavailable && (
+                  {itemUnavailable && !listingUnavailable && (
                     <div className="mt-2.5 rounded-lg bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 px-3 py-2.5">
                       <p className="text-[12px] text-gray-600 dark:text-gray-300 leading-relaxed">
                         {inSafeDealOrder
@@ -421,7 +502,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                       </p>
                     </div>
                   )}
-                  {!myOpenRequest && !myActiveOrder && !itemUnavailable && lastClosedRequest && (
+                  {!listingUnavailable && !myOpenRequest && !myActiveOrder && !itemUnavailable && lastClosedRequest && (
                     <p className="mt-2 text-[11.5px] text-gray-500 dark:text-gray-400">
                       Your last request was {lastClosedLabel}. You can send a new request.
                     </p>
@@ -430,7 +511,15 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
               ) : (
                 <div className="mt-4 flex items-center gap-2 bg-[#F5F7FF] dark:bg-indigo-900/10 border border-indigo-100 dark:border-indigo-800/40 rounded-lg px-3 py-2.5 text-xs text-gray-600 dark:text-gray-300">
                   <svg className="w-4 h-4 text-[#4338CA] flex-shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M11.25 11.25l.041-.02a.75.75 0 0 1 1.063.852l-.708 2.836a.75.75 0 0 0 1.063.853l.041-.021M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9-3.75h.008v.008H12V8.25Z" /></svg>
-                  This is your listing. Manage it from your profile.
+                  <span>
+                    This is your listing.{' '}
+                    {!listingUnavailable && product.expiresAt
+                      ? `Active — ${listingCountdown.toLowerCase()}${listingExpiryDate ? ` (${listingExpiryDate})` : ''}. `
+                      : listingUnavailable && listingStatusText
+                        ? `${listingStatusText}. `
+                        : ''}
+                    Manage it from your profile.
+                  </span>
                 </div>
               )}
 

@@ -282,12 +282,16 @@ Deno.serve(async req => {
 
     const { data: product, error: productError } = await admin
       .from('products')
-      .select('id, title, price, seller_id')
+      .select('id, title, price, seller_id, status, expires_at')
       .eq('id', productId)
       .maybeSingle();
     if (productError) throw productError;
     if (!product || product.seller_id !== buyRequest.seller_id) {
       return json({ error: 'Listing not found.' }, 404);
+    }
+    const productExpired = product.expires_at ? new Date(product.expires_at).getTime() <= Date.now() : false;
+    if ((product.status && product.status !== 'active') || productExpired) {
+      return json({ error: 'This listing is no longer available.' }, 409);
     }
     if (buyRequest.seller_id === user.id) {
       return json({ error: "You can't buy your own listing." }, 400);

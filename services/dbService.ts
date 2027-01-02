@@ -103,18 +103,28 @@ const parseImages = (raw: string): string[] => {
     try { const p = JSON.parse(raw); return Array.isArray(p) ? p : [raw]; } catch { return raw ? [raw] : []; }
 };
 
+export const rowToProduct = (p: any): Product => ({
+    id: p.id,
+    title: p.title,
+    price: p.price,
+    category: p.category,
+    images: parseImages(p.image),
+    location: p.location,
+    nationwideDelivery: p.nationwide_delivery ?? true,
+    isFeatured: p.is_featured ?? false,
+    status: p.status ?? 'active',
+    confirmedAt: p.confirmed_at ?? null,
+    expiresAt: p.expires_at ?? null,
+    date: p.date,
+    description: p.description,
+    sellerId: p.seller_id,
+});
+
 export const getProducts = async (): Promise<Product[]> => {
     try {
         const { data, error } = await supabase.from('products').select('*').order('created_at', { ascending: false });
         if (error) throw error;
-        return (data || []).map(p => ({
-            id: p.id, title: p.title, price: p.price, category: p.category,
-            images: parseImages(p.image), location: p.location,
-            nationwideDelivery: p.nationwide_delivery ?? true,
-            isFeatured: p.is_featured ?? false,
-            date: p.date,
-            description: p.description, sellerId: p.seller_id,
-        }));
+        return (data || []).map(rowToProduct);
     } catch (e) { console.error('getProducts:', e); return []; }
 };
 
@@ -129,27 +139,22 @@ export const createProduct = async (product: Omit<Product, 'id'>): Promise<Produ
                 date: product.date, description: product.description, seller_id: product.sellerId })
             .select().single();
         if (error) throw error;
-        return { id: data.id, title: data.title, price: data.price, category: data.category,
-            images: parseImages(data.image), location: data.location,
-            nationwideDelivery: data.nationwide_delivery ?? true,
-            isFeatured: data.is_featured ?? false,
-            date: data.date,
-            description: data.description, sellerId: data.seller_id };
+        return rowToProduct(data);
     } catch (e) { console.error('createProduct:', e); return null; }
 };
 
 export const updateProduct = async (productId: string, updates: Partial<Product>): Promise<boolean> => {
     try {
-        const payload: Record<string, unknown> = {
-            title: updates.title,
-            price: updates.price,
-            category: updates.category,
-            description: updates.description,
-        };
+        const payload: Record<string, unknown> = {};
+        if (updates.title !== undefined) payload.title = updates.title;
+        if (updates.price !== undefined) payload.price = updates.price;
+        if (updates.category !== undefined) payload.category = updates.category;
+        if (updates.description !== undefined) payload.description = updates.description;
         if (updates.images) payload.image = JSON.stringify(updates.images);
-        if (updates.location) payload.location = updates.location;
+        if (updates.location !== undefined) payload.location = updates.location;
         if (updates.nationwideDelivery !== undefined) payload.nationwide_delivery = updates.nationwideDelivery;
         if (updates.isFeatured !== undefined) payload.is_featured = updates.isFeatured;
+        if (Object.keys(payload).length === 0) return true;
         const { error } = await supabase.from('products').update(payload).eq('id', productId);
         if (error) throw error;
         return true;

@@ -25,9 +25,10 @@ supabase functions deploy telegram-notify
 supabase functions deploy paystack-charge
 supabase functions deploy paystack-verify
 supabase functions deploy paystack-webhook --no-verify-jwt
+supabase functions deploy listing-reminders --no-verify-jwt
 ```
 
-Keep JWT verification enabled for `telegram-auth`, `telegram-notify`, `paystack-charge`, and `paystack-verify` when the app uses the legacy anon key. Disable it only for `paystack-webhook`, which authenticates requests with Paystack's HMAC signature.
+Keep JWT verification enabled for `telegram-auth`, `telegram-notify`, `paystack-charge`, and `paystack-verify` when the app uses the legacy anon key. Disable it only for `paystack-webhook`, which authenticates requests with Paystack's HMAC signature, and `listing-reminders`, which requires the `x-cron-secret` header described below.
 
 `telegram-notify` sends Telegram DMs for:
 - new chat messages (notifies the other participant),
@@ -82,3 +83,45 @@ Confirm the webhook's `charge.success` event updates an order whose `korapay_ref
 - `/start` can open the app through a `Web App` inline keyboard button.
 
 No bot token belongs in `env.local`, `VITE_*`, or frontend source.
+
+
+## 7. Listing and boost expiry reminders
+
+`supabase/migrations/20270102130000_listing_lifecycle.sql` and `20270102140000_listing_expiry_notices.sql` add the 14-day listing lifecycle, `product_expiry_notices`, and `boost_expiry_notices`. Run both in the SQL Editor before deploying `listing-reminders`.
+
+The daily `listing-reminders` function follows strict anti-flood rules:
+
+- Sends only for `status = 'active'` listings where `expires_at > now()`, `expires_at <= now() + 3 days`, and `confirmed_at < now() - 1 day`.
+- Remembers each `(product_id, expires_at)` cycle in `product_expiry_notices`, so a listing gets one reminder per 14-day cycle and nothing after expiry unless renewed.
+- Sends at most one summary DM per seller per run (combined with a boost reminder if both are due).
+- Sends boost reminders only within 24 hours of `boosted_until` ending and only when the boost has been active for at least 24 hours, keyed once per `(user_id, boosted_until)`.
+- Skips sellers without a linked `telegram_id`.
+
+Set the secret used to protect the function, then deploy it with JWT verification disabled:
+
+```bash
+supabase secrets set LISTING_REMINDERS_SECRET=<random-long-secret>
+supabase functions deploy listing-reminders --no-verify-jwt
+```
+
+To schedule it daily at 08:00 WAT (07:00 UTC):
+
+1. Enable **pg_cron** and **pg_net** under Supabase Dashboard → Database → Extensions (they are not enabled by default).
+2. Edit `supabase/cron/listing-reminders.sql` with your project ref and the same `LISTING_REMINDERS_SECRET`, then run it in the SQL Editor. It stores the URL and secret in Supabase Vault and creates the `listing-reminders` cron job.
+3. Verify with:
+
+```sql
+select jobid, jobname, schedule, active from cron.job where jobname = 'listing-reminders';
+select status, content, created from net._http_response order by created desc limit 5;
+```
+
+Manual test (replace the URL and secret):
+
+```bash
+curl -X POST 'https://<project-ref>.supabase.co/functions/v1/listing-reminders' \
+  -H 'Content-Type: application/json' \
+  -H 'x-cron-secret: <random-long-secret>' \
+  -d '{}'
+```
+
+The response reports `{ "ok": true, "users": N, "listings": N, "boosts": N, "failed": N }`. Failed Telegram sends are not recorded as notified, so those cycles can retry on the next daily run.

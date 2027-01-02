@@ -32,6 +32,34 @@ const FAQ = [
     a: 'Go to your profile page and tap on Edit Profile and add your number and shop information.',
   },
   {
+    q: 'How long does my listing stay live?',
+    a: 'Every listing stays live for 14 days from the moment you publish it. After 14 days it expires automatically and disappears from browse and search unless you renew it.',
+  },
+  {
+    q: 'Why did my listing disappear?',
+    a: 'Listings disappear when their 14-day lifetime ends, or after you mark them Sold or Unavailable. You can always find them again in Profile → My Listings, where expired listings show an Expired label, and renew them with “Still available”.',
+  },
+  {
+    q: 'What do Sold, Unavailable and Expired mean?',
+    a: 'Sold means the item has been sold. Unavailable means the seller has temporarily paused the listing. Expired means the 14-day listing period has ended without a renewal. Sold and Unavailable listings are hidden from buyers but stay visible in your My Listings page.',
+  },
+  {
+    q: 'How do I renew my listing with “Still available”?',
+    a: 'Open Profile → My Listings and tap “Still available” on the listing. That confirms the item is still for sale and starts a fresh 14-day cycle, so the listing returns to browse. You can also mark an item Sold or Unavailable from the same card.',
+  },
+  {
+    q: 'Why did an item vanish while I was browsing?',
+    a: 'Listings can expire automatically, be marked Sold or Unavailable by the seller, or be removed. If a detail page was already open when it became unavailable, it will show “This listing is no longer available” and Request to Buy will be disabled. Items you saved stay in Saved with a Sold, Expired or Unavailable label.',
+  },
+  {
+    q: 'Will I be reminded before my listing expires?',
+    a: 'Yes. Your Profile → My Listings page shows a countdown and warns you when listings are close to expiring, and we send a Telegram reminder for listings expiring within 3 days if your account is linked to Telegram. You get at most one reminder per listing cycle, and a new listing is never reminded on the day it was posted or renewed.',
+  },
+  {
+    q: 'What happens when my boost expires?',
+    a: 'A boost is separate from the 14-day listing lifetime. When your boost ends, your listings stay live until their own expiry date, but they lose featured placement and higher ranking. If your account is linked to Telegram, we send one reminder within 24 hours before the boost ends so you can extend it if you want.',
+  },
+  {
     q: 'How do I save items?',
     a: 'Tap the heart icon on any product card or listing to save it. View all saved items in the Saved tab.',
   },

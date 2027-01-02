@@ -3,6 +3,7 @@ import { Product, User, Announcement } from '../types';
 import { CATEGORIES, CATEGORY_ICONS } from '../constants';
 import { ProductGrid } from './ProductGrid';
 import { ProductCard } from './ProductCard';
+import type { ListingStatusUpdate } from './ListingFreshness';
 import { interleaveBySeller } from '../utils/feed';
 
 const isActiveBoosted = (u: User) =>
@@ -29,6 +30,7 @@ interface HomePageProps {
   onSelectCategory: (category: string) => void;
   onSelectShop: (seller: User, category?: string) => void;
   onMessageSeller: (product: Product) => void;
+  onStatusChanged?: (update: ListingStatusUpdate) => void;
   onPostAdClick: () => void;
   onOpenOrders: () => void;
   onOpenProfile: () => void;
@@ -86,7 +88,7 @@ const QUICK_ACTIONS = [
 export const HomePage: React.FC<HomePageProps> = ({
   products, users, announcements = [], currentUser, savedProductIds, onToggleSave, onSelectProduct,
   onSelectCategory, onSelectShop, onMessageSeller, onPostAdClick, onOpenOrders,
-  onOpenProfile, onLoginClick, locationLabel,
+  onOpenProfile, onLoginClick, locationLabel, onStatusChanged,
 }) => {
   const categories = CATEGORIES.slice(0, 10);
 
@@ -270,6 +272,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                   onToggleSave={() => onToggleSave(product.id)}
                   onSelectProduct={onSelectProduct}
                   onSelectShop={onSelectShop}
+                  onStatusChanged={onStatusChanged}
                 />
               ))}
             </div>
@@ -354,6 +357,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               onToggleSave={onToggleSave}
               onSelectProduct={onSelectProduct}
               onSelectShop={onSelectShop}
+              onStatusChanged={onStatusChanged}
             />
           )}
         </section>

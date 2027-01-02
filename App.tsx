@@ -17,6 +17,8 @@ import { ShopProductsPage } from './components/ShopProductsPage';
 import { AdminDashboard } from './components/AdminDashboard';
 import { Toast } from './components/Toast';
 import { Product, User, Theme, Message, MessageThread, Page, Announcement, AnnouncementKind } from './types';
+import type { ListingStatusUpdate } from './components/ListingFreshness';
+import { isListingActive } from './utils/listingLifecycle';
 import { ChatView } from './components/ChatView';
 import { MessageModal } from './components/MessageModal';
 import * as db from './services/dbService';
@@ -77,6 +79,7 @@ const App: React.FC = () => {
   const [buyerOrdersInitialTab, setBuyerOrdersInitialTab] = useState<'requests' | null>(null);
   const [sellerOrdersInitialView, setSellerOrdersInitialView] = useState<'requests' | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [listingClock, setListingClock] = useState(() => Date.now());
   const [toast, setToast] = useState<{ message: string; id: number } | null>(null);
   const [theme, setTheme] = useState<Theme>(db.getTheme);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
@@ -346,6 +349,12 @@ const App: React.FC = () => {
     return () => hideTelegramBackButton();
   }, []);
 
+  // Keep listing expiry/live filtering accurate while the app stays open.
+  useEffect(() => {
+    const timer = window.setInterval(() => setListingClock(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   // --- INITIAL DATA LOAD ---
   useEffect(() => {
   const load = async () => {
@@ -546,32 +555,16 @@ useEffect(() => {
       { event: '*', schema: 'public', table: 'products' },
       (payload) => {
         if (payload.eventType === 'INSERT') {
-          const p = payload.new as any;
-          const newProduct: Product = {
-            id: p.id,
-            title: p.title,
-            price: p.price,
-            category: p.category,
-            images: (() => { try { const r = JSON.parse(p.image); return Array.isArray(r) ? r : [p.image]; } catch { return [p.image]; } })(),
-            location: p.location,
-            date: p.date,
-            description: p.description,
-            sellerId: p.seller_id,
-          };
+          const newProduct = db.rowToProduct(payload.new as any);
           setProducts(prev =>
             prev.some(x => x.id === newProduct.id) ? prev : [newProduct, ...prev]
           );
         } else if (payload.eventType === 'UPDATE') {
-          const p = payload.new as any;
+          const updatedProduct = db.rowToProduct(payload.new as any);
           setProducts(prev =>
-            prev.map(x =>
-              x.id === p.id
-                ? { ...x, title: p.title, price: p.price, category: p.category,
-                    description: p.description, location: p.location, date: p.date,
-                    sellerId: p.seller_id,
-                    images: (() => { try { const r = JSON.parse(p.image); return Array.isArray(r) ? r : [p.image]; } catch { return [p.image]; } })() }
-                : x
-            )
+            prev.some(x => x.id === updatedProduct.id)
+              ? prev.map(x => x.id === updatedProduct.id ? updatedProduct : x)
+              : [updatedProduct, ...prev]
           );
         } else if (payload.eventType === 'DELETE') {
           setProducts(prev => prev.filter(x => x.id !== payload.old.id));
@@ -582,6 +575,13 @@ useEffect(() => {
 
   return () => { supabase.removeChannel(channel); };
 }, []);
+
+// Keep the open product detail page in sync with realtime/product state updates.
+useEffect(() => {
+  if (!selectedProduct) return;
+  const fresh = products.find(p => p.id === selectedProduct.id);
+  if (fresh && fresh !== selectedProduct) setSelectedProduct(fresh);
+}, [products, selectedProduct]);
 
 // Realtime: orders
 useEffect(() => {
@@ -813,10 +813,25 @@ const handleSaveBuyerDetails = async (email: string, address: string, phone: str
     );
   };
   // --- PRODUCTS ---
+  const handleProductStatusChanged = (update: ListingStatusUpdate) => {
+    const { id, status, confirmedAt, expiresAt } = update;
+    const apply = (p: Product): Product => p.id === id ? { ...p, status, confirmedAt, expiresAt } : p;
+    setProducts(prev => prev.map(apply));
+    setSelectedProduct(prev => prev && prev.id === id ? apply(prev) : prev);
+
+    if (status === 'active') {
+      showToast('Listing renewed — it stays live for 14 more days.');
+    } else if (status === 'sold') {
+      showToast('Marked as sold. Buyers will not see it in listings.');
+    } else {
+      showToast('Marked as unavailable. Buyers will not see it until you tap “Still available”.');
+    }
+  };
+
   const handleAddProduct = async (data: Omit<Product, 'id' | 'sellerId' | 'date'>) => {
     if (!currentUser) { setAuthModal({ isOpen: true, view: 'login' }); showToast('Please log in to post.'); return; }
     const p = await db.createProduct({ ...data, sellerId: currentUser.id, location: data.location || 'Lagos', date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) });
-    if (p) { setProducts(prev => [p, ...prev]); showToast('Listing published!'); }
+    if (p) { setProducts(prev => [p, ...prev]); showToast('Listing published! Live for 14 days — tap “Still available” to renew anytime.'); }
     else showToast('Error publishing listing.');
   };
 
@@ -1171,20 +1186,27 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
   };
 
   // --- COMPUTED ---
+  // Public browse surfaces only show active, unexpired listings. The full
+  // products list is kept for My Listings, Saved items, orders, and admin.
+  const liveProducts = useMemo(
+    () => products.filter(p => isListingActive(p, listingClock)),
+    [products, listingClock],
+  );
+
   const filteredProducts = useMemo(() => {
-    if (!searchQuery) return products;
-    return products.filter(p =>
+    if (!searchQuery) return liveProducts;
+    return liveProducts.filter(p =>
       p.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
       p.description.toLowerCase().includes(searchQuery.toLowerCase())
     );
-  }, [products, searchQuery]);
+  }, [liveProducts, searchQuery]);
 
   // Sellers whose name, username, or bio matches the search query
   const filteredSellers = useMemo(() => {
     if (!searchQuery) return [];
     const q = searchQuery.toLowerCase();
-    // Only include sellers who have at least one product
-    const sellerIds = new Set(products.map(p => p.sellerId));
+    // Only include sellers who have at least one live product
+    const sellerIds = new Set(liveProducts.map(p => p.sellerId));
     return users.filter(u =>
       sellerIds.has(u.id) && (
         u.name.toLowerCase().includes(q) ||
@@ -1192,7 +1214,7 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
         (u.bio ?? '').toLowerCase().includes(q)
       )
     );
-  }, [searchQuery, users, products]);
+  }, [searchQuery, users, liveProducts]);
 
   const savedProducts = useMemo(() => products.filter(p => savedProductIds.has(p.id)), [products, savedProductIds]);
   const userProducts = useMemo(() => currentUser ? products.filter(p => p.sellerId === currentUser.id) : [], [products, currentUser]);
@@ -1214,9 +1236,9 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
 
   // Homepage listings filtered by the selected location
   const homeProducts = useMemo(() => {
-    if (!location || location === ALL_NIGERIA) return products;
-    return products.filter(p => p.location === location);
-  }, [products, location]);
+    if (!location || location === ALL_NIGERIA) return liveProducts;
+    return liveProducts.filter(p => p.location === location);
+  }, [liveProducts, location]);
 
   const handleOpenProductFromChat = (product: Product) => {
     window.history.pushState({ view: 'product', productId: product.id, page: 'messages' }, '', `#product=${product.id}`);
@@ -1260,7 +1282,7 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
           onCreateBuyRequest={handleCreateBuyRequest}
           onCancelBuyRequest={handleCancelBuyRequest}
           onVisitStore={(seller) => handleSelectShop(seller)}
-          sellerProductCount={products.filter(p => p.sellerId === selectedProduct.sellerId).length}
+          sellerProductCount={liveProducts.filter(p => p.sellerId === selectedProduct.sellerId).length}
         />
       );
     }
@@ -1317,7 +1339,7 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
 
       case 'saved':
         return currentUser
-          ? <SavedPage products={savedProducts} users={users} onMessageSeller={handleMessageSeller} savedProductIds={savedProductIds} onToggleSave={handleToggleSave} onSelectProduct={handleSelectProduct} onSelectShop={handleSelectShop} />
+          ? <SavedPage products={savedProducts} users={users} onMessageSeller={handleMessageSeller} savedProductIds={savedProductIds} onToggleSave={handleToggleSave} onSelectProduct={handleSelectProduct} onSelectShop={handleSelectShop} onStatusChanged={handleProductStatusChanged} />
           : <AuthPrompt page="saved" onLoginClick={() => setAuthModal({ isOpen: true, view: 'login' })} />;
 
       case 'messages':
@@ -1374,6 +1396,7 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
         setTheme={setTheme}
         onChangePassword={handleChangePassword}
         onMonetizationSuccess={handleMonetizationSuccess}
+        onStatusChanged={handleProductStatusChanged}
       />
     )
     : (
@@ -1428,7 +1451,7 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                     {filteredSellers.map(seller => {
-                      const sellerProducts = products.filter(p => p.sellerId === seller.id);
+                      const sellerProducts = liveProducts.filter(p => p.sellerId === seller.id);
                       const thumbnail = sellerProducts[0]?.images?.[0] ?? '';
                       const boosted = isActiveBoosted(seller);
                       return (
@@ -1509,6 +1532,7 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
                     onToggleSave={handleToggleSave}
                     onSelectProduct={handleSelectProduct}
                     onSelectShop={handleSelectShop}
+                    onStatusChanged={handleProductStatusChanged}
                   />
                 </>
               )}
@@ -1526,7 +1550,7 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
         }
 
         if (selectedShop) {
-          return <ShopProductsPage seller={selectedShop} category={selectedCategory} products={products} users={users} savedProductIds={savedProductIds} onToggleSave={handleToggleSave} onSelectProduct={handleSelectProduct} onMessageSeller={handleMessageSeller} onSelectShop={handleSelectShop} onBack={handleBack} referralCode={currentUser?.referralCode} />;
+          return <ShopProductsPage seller={selectedShop} category={selectedCategory} products={liveProducts} users={users} savedProductIds={savedProductIds} onToggleSave={handleToggleSave} onSelectProduct={handleSelectProduct} onMessageSeller={handleMessageSeller} onSelectShop={handleSelectShop} onBack={handleBack} referralCode={currentUser?.referralCode} onStatusChanged={handleProductStatusChanged} />;
         }
 
         if (selectedCategory) {
@@ -1560,6 +1584,7 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
                   onToggleSave={handleToggleSave}
                   onSelectProduct={handleSelectProduct}
                   onSelectShop={handleSelectShop}
+                  onStatusChanged={handleProductStatusChanged}
                 />
               </div>
             </section>
@@ -1583,6 +1608,7 @@ const handleChangePassword = async (currentPassword: string, newPassword: string
             onOpenProfile={() => handlePageChange('profile')}
             onLoginClick={() => setAuthModal({ isOpen: true, view: 'login' })}
             locationLabel={location}
+            onStatusChanged={handleProductStatusChanged}
           />
         );
     }

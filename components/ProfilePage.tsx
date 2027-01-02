@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Icon } from './Icon';
 import { User, Product, Theme, Page } from '../types';
 import { ProductGrid } from './ProductGrid';
+import type { ListingStatusUpdate } from './ListingFreshness';
 import { ShareButtons } from './ShareButtons';
 import { buildInviteUrl, buildShopUrl, buildTelegramShopUrl, inviteShareText, shopShareText } from '../utils/share';
 import { REFERRAL_REWARD_DAYS } from '../utils/referral';
@@ -13,6 +14,13 @@ import { TermsPage } from './TermsPage';
 import { MonetizationModal } from './MonetizationModal';
 import { CATEGORIES } from '../constants';
 import { VERIFICATION_PRICE_NGN, BOOST_PLANS, formatNaira, isActiveBoost } from '../utils/monetization';
+import {
+  LISTING_LIFETIME_DAYS,
+  formatBoostTimeLeft,
+  getListingLifecycleState,
+  isBoostEndingSoon,
+  isListingExpiringSoon,
+} from '../utils/listingLifecycle';
 import type { PaymentVerifyResult } from '../services/paymentService';
 
 
@@ -38,6 +46,7 @@ interface ProfilePageProps {
   setTheme: (theme: Theme) => void;
   onChangePassword: (currentPassword: string, newPassword: string) => Promise<boolean>;
   onMonetizationSuccess: (result: PaymentVerifyResult) => void;
+  onStatusChanged?: (update: ListingStatusUpdate) => void;
 }
 
 const ThemeSelector: React.FC<{ theme: Theme; setTheme: (t: Theme) => void }> = ({ theme, setTheme }) => (
@@ -65,7 +74,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   currentUser, onLogout, onUpdateProfilePicture, setActivePage,
   userProducts, onMessageSeller, savedProductIds, onToggleSave,
   onSelectProduct, onEditProduct, onDeleteProduct, theme, setTheme,
-  onChangePassword, onMonetizationSuccess,
+  onChangePassword, onMonetizationSuccess, onStatusChanged,
 }) => {
   const [newImagePreview, setNewImagePreview] = useState<string | null>(null);
   const [showHelp, setShowHelp] = useState(false);
@@ -75,9 +84,14 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const [listingCategoryFilter, setListingCategoryFilter] = useState('All');
   const [monetizationPurpose, setMonetizationPurpose] = useState<'verification' | 'boost' | null>(null);
   const [installAvailable, setInstallAvailable] = useState(canInstallPwa());
+  const [now, setNow] = useState(() => Date.now());
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => subscribePwaInstall(setInstallAvailable), []);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const handleInstallApp = async () => {
     await promptInstallPwa();
@@ -104,9 +118,13 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const isAdmin = currentUser.isAdmin;
   const isSeller = !isAdmin;
   const boosted = isActiveBoost(currentUser);
+  const boostEndingSoon = boosted && isBoostEndingSoon(currentUser, now);
+  const boostTimeLeft = currentUser.boostedUntil ? formatBoostTimeLeft(currentUser.boostedUntil, now) : '';
   const boostedUntilLabel = currentUser.boostedUntil
     ? new Date(currentUser.boostedUntil).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' })
     : null;
+  const expireSoonCount = userProducts.filter(p => isListingExpiringSoon(p, now)).length;
+  const expiredCount = userProducts.filter(p => getListingLifecycleState(p, now).expired).length;
   const listingCategories = Array.from(new Set([...CATEGORIES, ...userProducts.map(p => p.category)]));
   const filteredUserProducts = listingCategoryFilter === 'All'
     ? userProducts
@@ -370,6 +388,11 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                       ? `Featured placement${boostedUntilLabel ? ` until ${boostedUntilLabel}` : ''}.`
                       : `Featured ads & higher placement · from ${formatNaira(BOOST_PLANS[0].price)}`}
                   </p>
+                  {boostEndingSoon && (
+                    <p className="mt-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                      Your boost ends in {boostTimeLeft} — extend to keep featured placement.
+                    </p>
+                  )}
                 </div>
                 <button
                   onClick={() => setMonetizationPurpose('boost')}
@@ -472,8 +495,20 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
 
       {/* My Listings */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
-          <h2 className="text-xl font-bold text-gray-900 dark:text-white">My Listings</h2>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-xl font-bold text-gray-900 dark:text-white">My Listings</h2>
+            {expireSoonCount > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 px-2.5 py-1 text-[11px] font-bold">
+                {expireSoonCount} listing{expireSoonCount === 1 ? ' expires' : 's expire'} soon
+              </span>
+            )}
+            {expiredCount > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 dark:bg-rose-900/20 text-rose-700 dark:text-rose-300 px-2.5 py-1 text-[11px] font-bold">
+                {expiredCount} expired
+              </span>
+            )}
+          </div>
           {isAdmin && (
             <select
               value={listingCategoryFilter}
@@ -485,6 +520,15 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             </select>
           )}
         </div>
+        <div className="mb-4 flex items-start gap-3 rounded-2xl border border-indigo-100 dark:border-indigo-900/40 bg-[#EEF2FF] dark:bg-indigo-900/10 px-4 py-3 text-[#3730A3] dark:text-indigo-200">
+          <svg className="mt-0.5 h-4 w-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+          </svg>
+          <p className="text-[12px] leading-relaxed">
+            Listings stay live for <b>{LISTING_LIFETIME_DAYS} days</b> after posting or renewal, then disappear from browse.
+            Tap <b>“Still available”</b> on any listing to renew it for another {LISTING_LIFETIME_DAYS} days. Marking an item <b>Sold</b> or <b>Unavailable</b> hides it from buyers until you relist it.
+          </p>
+        </div>
         {filteredUserProducts.length > 0 ? (
           <ProductGrid
             products={filteredUserProducts}
@@ -492,6 +536,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             savedProductIds={savedProductIds}
             onToggleSave={onToggleSave}
             onSelectProduct={onSelectProduct}
+            onStatusChanged={onStatusChanged}
           >
             {({ product }: { product: Product }) => (
               <div className="flex justify-end gap-3 px-3.5 pb-3 -mt-1">

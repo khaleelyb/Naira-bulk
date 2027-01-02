@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Product, User } from '../types';
 import { ProductCard } from './ProductCard';
+import type { ListingStatusUpdate } from './ListingFreshness';
 
 // Number of products to reveal per batch
 const BATCH_SIZE = 10;
@@ -14,11 +15,13 @@ interface ProductGridProps {
   onSelectProduct: (product: Product) => void;
   /** Opens a seller's storefront from a product card */
   onSelectShop?: (seller: User) => void;
+  /** Called after a seller renews, marks sold, or marks a listing unavailable. */
+  onStatusChanged?: (update: ListingStatusUpdate) => void;
   children?: (props: { product: Product }) => React.ReactNode;
 }
 
 export const ProductGrid: React.FC<ProductGridProps> = ({
-  products, users = [], onMessageSeller, savedProductIds, onToggleSave, onSelectProduct, onSelectShop, children,
+  products, users = [], onMessageSeller, savedProductIds, onToggleSave, onSelectProduct, onSelectShop, onStatusChanged, children,
 }) => {
   const listKey = useMemo(() => products.map(p => p.id).join('|'), [products]);
   const [visibleCount, setVisibleCount] = useState(BATCH_SIZE);
@@ -74,6 +77,7 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
                     onToggleSave={() => onToggleSave(product.id)}
                     onSelectProduct={onSelectProduct}
                     onSelectShop={onSelectShop}
+                    onStatusChanged={onStatusChanged}
                   />
                   {children && children({ product })}
                 </div>

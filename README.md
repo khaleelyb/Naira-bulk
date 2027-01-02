@@ -67,12 +67,17 @@ For a **new Supabase project**, run the SQL files in `supabase/migrations/` in o
 4. `20261231030000_username_login_and_admin.sql` — username login RPC and primary admin flag.
 5. `20261231040000_monetization_purchases.sql` — paid verification and boost purchase records plus fulfillment RPC.
 6. `20261231050000_referrals.sql` — personal referral codes, `?ref=CODE` attribution, UTM capture at signup, and a free 3-day boost for both people when a referral signs up.
+7. `20270101000000_buy_requests.sql` — Safe Deal request-to-buy flow.
+8. `20270102000000_nationwide_delivery.sql` — nationwide delivery flag on listings.
+9. `20270102120000_announcements_and_featured.sql` — admin announcement banners with optional Telegram broadcast and featured listings.
+10. `20270102130000_listing_lifecycle.sql` — 14-day listing expiry, Sold/Unavailable status, renewal trigger, listing visibility RLS, and Request to Buy guards for unavailable listings.
+11. `20270102140000_listing_expiry_notices.sql` — one-per-cycle reminder bookkeeping for listing and boost expiry Telegram DMs.
 
 Paid verification and boosts use Paystack through the `paystack-charge`, `paystack-verify`, and `paystack-webhook` Edge Functions. Launch prices live in `utils/monetization.ts` and `supabase/functions/paystack-charge/index.ts` (the Edge Function is authoritative). Keep both in sync when changing prices, then redeploy `paystack-charge`.
 
 The app uses Supabase Auth email/password accounts. Enable email/password under **Authentication → Providers**; if email confirmations are enabled, users must confirm before logging in. Passwords are handled by Supabase Auth and are never stored in `public.users`.
 
-The Telegram Mini App signs in through the `telegram-auth` Edge Function (set `TELEGRAM_BOT_TOKEN` as a function secret). Order status updates and seller payout notices are sent by the `telegram-notify` Edge Function.
+The Telegram Mini App signs in through the `telegram-auth` Edge Function (set `TELEGRAM_BOT_TOKEN` as a function secret). Order status updates and seller payout notices are sent by the `telegram-notify` Edge Function. Daily listing and boost expiry reminders are sent by the protected `listing-reminders` Edge Function scheduled with `pg_cron` at 08:00 WAT; see `supabase/TELEGRAM_SETUP.md` and `supabase/cron/listing-reminders.sql`.
 
 To grant administrator access, first find the profile ID in `public.users`, then run this from the SQL Editor:
 
@@ -102,6 +107,19 @@ The migration is for a fresh database. Existing users and plaintext passwords fr
 - Public PWA icons, `site.webmanifest` and a minimal `sw.js` live in `public/`.
   The "Install App" option only appears inside Profile → Settings when the
   browser fires `beforeinstallprompt`; it never auto-prompts.
+
+## Listing lifecycle
+
+- Every listing stays live for **14 days** after publishing. Sellers can tap
+  **Still available** on a listing to renew it for another 14 days, or mark it
+  **Sold** or **Unavailable** to hide it from buyers.
+- Expired, sold, and unavailable listings disappear from public browse but stay
+  visible in **Profile → My Listings** (and in **Saved** for buyers who saved
+  them) with a clear label.
+- In-app notices include card countdowns and expiry warnings, detail-page
+  status banners with Request to Buy disabled for unavailable listings, a
+  My Listings summary of listings expiring soon, and boost-ending warnings.
+- Help & Support → FAQ explains the lifecycle, statuses, renewals, and reminders.
 
 ## Feed & Featured rules
 

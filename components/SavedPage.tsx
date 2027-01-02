@@ -1,6 +1,7 @@
 import React from 'react';
 import { Product, User } from '../types';
 import { ProductGrid } from './ProductGrid';
+import type { ListingStatusUpdate } from './ListingFreshness';
 
 interface SavedPageProps {
   products: Product[];
@@ -10,10 +11,11 @@ interface SavedPageProps {
   onToggleSave: (productId: string) => void;
   onSelectProduct: (product: Product) => void;
   onSelectShop?: (seller: User) => void;
+  onStatusChanged?: (update: ListingStatusUpdate) => void;
 }
 
 export const SavedPage: React.FC<SavedPageProps> = ({
-  products, users = [], onMessageSeller, savedProductIds, onToggleSave, onSelectProduct, onSelectShop,
+  products, users = [], onMessageSeller, savedProductIds, onToggleSave, onSelectProduct, onSelectShop, onStatusChanged,
 }) => {
   return (
     <div className="min-h-screen bg-[#F4F2ED] dark:bg-gray-950">
@@ -25,6 +27,7 @@ export const SavedPage: React.FC<SavedPageProps> = ({
             {products.length > 0
               ? `${products.length} saved item${products.length === 1 ? '' : 's'} — pick up where you left off.`
               : 'Tap the heart on any listing to keep it here.'}
+            {products.length > 0 ? ' Sold, expired, or unavailable items stay labelled here.' : ''}
           </p>
         </div>
 
@@ -38,6 +41,7 @@ export const SavedPage: React.FC<SavedPageProps> = ({
               onToggleSave={onToggleSave}
               onSelectProduct={onSelectProduct}
               onSelectShop={onSelectShop}
+              onStatusChanged={onStatusChanged}
             />
           ) : (
             <div className="px-3 sm:px-6 pt-3">

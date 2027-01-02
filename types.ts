@@ -1,3 +1,5 @@
+export type ListingStatus = 'active' | 'sold' | 'unavailable';
+
 export interface Product {
   id: string;
   title: string;
@@ -9,6 +11,12 @@ export interface Product {
   nationwideDelivery?: boolean;
   /** Whether an admin highlighted this listing in the home "Featured ads" section. */
   isFeatured?: boolean;
+  /** Active listings are public; sold/unavailable listings stay visible to their owner (and saved buyers). */
+  status?: ListingStatus;
+  /** When the listing was published or last renewed with "Still available". */
+  confirmedAt?: string | null;
+  /** Listings expire 14 days after confirmedAt unless renewed. */
+  expiresAt?: string | null;
   date: string;
   description: string;
   sellerId: string;

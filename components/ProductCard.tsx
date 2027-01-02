@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Product, User } from '../types';
-import { ListingFreshness } from './ListingFreshness';
+import { ListingFreshness, type ListingStatusUpdate } from './ListingFreshness';
 
 interface ProductCardProps {
   product: Product;
@@ -11,6 +11,8 @@ interface ProductCardProps {
   onSelectProduct: (product: Product) => void;
   /** Opens the seller's storefront from this listing */
   onSelectShop?: (seller: User) => void;
+  /** Called after the seller renews, marks sold, or marks unavailable. */
+  onStatusChanged?: (update: ListingStatusUpdate) => void;
 }
 
 const isActiveBoosted = (u?: User | null) =>
@@ -18,7 +20,7 @@ const isActiveBoosted = (u?: User | null) =>
 
 /** NairaBulk listing card: framed image, price-first copy and a store link on every item. */
 export const ProductCard: React.FC<ProductCardProps> = ({
-  product, seller, isSaved, onToggleSave, onSelectProduct, onSelectShop,
+  product, seller, isSaved, onToggleSave, onSelectProduct, onSelectShop, onStatusChanged,
 }) => {
   const [loaded, setLoaded] = useState(false);
   const thumbnail = product.images?.[0] || '';
@@ -93,7 +95,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           </p>
         </button>
 
-        <ListingFreshness productId={product.id} sellerId={product.sellerId} />
+        <ListingFreshness product={product} onStatusChanged={onStatusChanged} />
 
         {/* Seller / store entry */}
         {seller && onSelectShop && (

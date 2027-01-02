@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { User, Product } from '../types';
 import { ProductGrid } from './ProductGrid';
+import type { ListingStatusUpdate } from './ListingFreshness';
 import { ShareButtons } from './ShareButtons';
 import { buildShopUrl, buildTelegramShopUrl, shopShareText } from '../utils/share';
 
@@ -33,11 +34,12 @@ interface ShopProductsPageProps {
   onBack: () => void;
   /** Referral code of the viewer, added to shared store links. */
   referralCode?: string;
+  onStatusChanged?: (update: ListingStatusUpdate) => void;
 }
 
 export const ShopProductsPage: React.FC<ShopProductsPageProps> = ({
   seller, category = null, products, users, savedProductIds, onToggleSave, onSelectProduct,
-  onMessageSeller, onSelectShop, onBack, referralCode,
+  onMessageSeller, onSelectShop, onBack, referralCode, onStatusChanged,
 }) => {
   const [activeCategory, setActiveCategory] = useState<string | null>(category ?? null);
 
@@ -165,6 +167,7 @@ export const ShopProductsPage: React.FC<ShopProductsPageProps> = ({
           onSelectProduct={onSelectProduct}
           onMessageSeller={onMessageSeller}
           onSelectShop={onSelectShop}
+          onStatusChanged={onStatusChanged}
         />
       </div>
     </div>
